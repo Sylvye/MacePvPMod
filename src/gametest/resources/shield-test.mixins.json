@@ -1,0 +1,1 @@
+{"required": true, "package": "dev.sylvyespvphud.mixin", "compatibilityLevel": "JAVA_25", "client": ["ShieldFaultMixin"], "injectors": {"defaultRequire": 1}}

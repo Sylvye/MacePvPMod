@@ -17,18 +17,22 @@ final class ShieldDamageCalculator {
                     net.minecraft.world.entity.EquipmentSlot slot, boolean active) {
         static final Snapshot NONE = new Snapshot(null, null, 0, ItemStack.EMPTY, false, net.minecraft.world.entity.EquipmentSlot.OFFHAND, false);
 
-        /** Server evidence overrides delayed use flags and facing, never mere equipment presence. */
+        /** Formula snapshot for an observation that supplies definite block evidence. */
         Snapshot confirmed() {
             return new Snapshot(blocking,source,active && remaining(10)<10 ? angle : 0,shield,player,slot,true);
         }
 
+        Snapshot frontal(){return new Snapshot(blocking,source,0,shield,player,slot,true);}
+        double blockingAngle(){return blocking.damageReductions().stream().mapToDouble(BlocksAttacks.DamageReduction::horizontalBlockingAngle).max().orElse(90);}
         double durability(double damage, boolean useGear) {
-            if (!Double.isFinite(damage) || damage <= 0 || blocking == null || !player || !shield.isDamageableItem()) return 0;
+            if (!Double.isFinite(damage) || damage <= 0 || blocking == null || !player || shield.has(DataComponents.UNBREAKABLE)) return 0;
             double blocked = damage - remaining(damage);
             if (blocked <= 0) return 0;
             int cost = blocking.itemDamage().apply((float) blocked);
             int unbreaking = useGear ? MaceDamageCalculator.enchantmentLevel(shield, Enchantments.UNBREAKING) : 0;
-            return Math.max(0,Math.min(shield.getMaxDamage()-shield.getDamageValue(),expectedDurability(cost, unbreaking)));
+            int maximum=shield.getMaxDamage();
+            if(maximum<=0&&shield.is(net.minecraft.world.item.Items.SHIELD))maximum=new ItemStack(net.minecraft.world.item.Items.SHIELD).getMaxDamage();
+            return Math.max(0,Math.min(Math.max(0,maximum-shield.getDamageValue()),expectedDurability(cost, unbreaking)));
         }
 
         double remaining(double damage) {
@@ -62,9 +66,10 @@ final class ShieldDamageCalculator {
     private static Snapshot snapshot(LivingEntity target,DamageSource source,ItemStack item,
                                      net.minecraft.world.entity.EquipmentSlot slot,boolean active) {
         var blocking=item.get(DataComponents.BLOCKS_ATTACKS);
+        if(blocking==null&&item.is(net.minecraft.world.item.Items.SHIELD))blocking=new ItemStack(net.minecraft.world.item.Items.SHIELD).get(DataComponents.BLOCKS_ATTACKS);
         if(blocking==null||blocking.bypassedBy().map(types->types.contains(source.typeHolder())).orElse(false))return Snapshot.NONE;
         Vec3 origin=source.getSourcePosition();
-        double angle=(double)(float)Math.PI;
+        double angle=Double.NaN;
         if(origin!=null) {
             Vec3 offset=origin.subtract(target.position());
             Vec3 direction=new Vec3(offset.x,0,offset.z).normalize();

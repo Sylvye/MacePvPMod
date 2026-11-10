@@ -1,225 +1,250 @@
 package dev.sylvyespvphud;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Predicate;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
-/** Shield evidence references the same attack history used by health damage. */
+/** Prediction owns display liveness. Server observations reconcile these same contributions. */
 final class ShieldDamageHud {
     static final ShieldDamageTotals TRACKER=new ShieldDamageTotals(CumulativeDamageTracker.FADE_TICKS);
     static final ShieldDamageTotals HITS=new ShieldDamageTotals(0);
-    private record ShieldKey(UUID target,EquipmentSlot slot) {}
-    private static final Map<ShieldKey,ItemStack> serverShields=new HashMap<>();
-    private static final List<Report> reports=new ArrayList<>();
+    private record Key(UUID player,EquipmentSlot slot) {}
+    private static final class Shield {
+        Object generation=new Object();
+        ItemStack known=ItemStack.EMPTY;
+        boolean detached;
+        Batch tail;
+    }
+    enum Classification { PREDICTED, BLOCKED, MEASURED, HEALTH }
+    private static final class Hit {
+        final CombatAttempt attack;
+        ShieldDamageCalculator.Snapshot defense;
+        Shield shield;
+        Object generation;
+        Classification classification=Classification.PREDICTED;
+        boolean applied,sound,status,wear,uncertain,estimated=true,hitAllowed=true;
+        double amount,weight;
+        Object trackerReceipt,hitReceipt;
+        Batch batch;
+        Hit(CombatAttempt attack){this.attack=attack;}
+        boolean current(){return shield==null||shield.generation==generation;}
+        boolean recent(long now){return now-attack.created<=attack.retention;}
+    }
+    private static final class Batch {
+        final List<Hit> hits;
+        double total;
+        Batch(List<Hit> hits,double total){this.hits=new ArrayList<>(hits);this.total=total;}
+    }
+    private static final Map<Long,Hit> ledger=new LinkedHashMap<>();
+    private static final Map<Key,Shield> shields=new LinkedHashMap<>();
     private static boolean shieldHitVisible;
     private static double hitBlocks;
+    private ShieldDamageHud(){}
 
-    private static final class Report {
-        final AttackHistory.Evidence<CombatAttempt> evidence;
-        final Predicate<ShieldDamageCalculator.Snapshot> defense;
-        final LivingEntity target;
-        EquipmentSlot slot;
-        CombatAttempt attack;
-        ShieldDamageCalculator.Snapshot shield;
-        boolean soundSeen,equipmentSeen,broken,breakApplied,applied,hitAllowed=true;
-        double measured=Double.NaN,recordedAmount;
-        Object trackerSession,hitSession;
-        Report(AttackHistory.Evidence<CombatAttempt> evidence,Predicate<ShieldDamageCalculator.Snapshot> defense,EquipmentSlot slot) {
-            this.evidence=evidence;this.defense=defense;this.slot=slot;target=evidence.candidates.getFirst().value.target;
-        }
-        ShieldDamageCalculator.Snapshot shield(CombatAttempt a) {
-            var matches=a.shields.stream().filter(defense).filter(s->slot==null||s.slot()==slot).toList();
-            return matches.size()==1?matches.getFirst().confirmed():null;
-        }
-        boolean matches(EquipmentSlot slot,ItemStack before) {
-            if(this.slot!=null&&this.slot!=slot)return false;
-            if(attack!=null)return shield!=null&&shield.slot()==slot&&sameShield(shield.shield(),before);
-            return evidence.candidates.stream().anyMatch(e->e.value.shields.stream().anyMatch(s->s.slot()==slot&&defense.test(s)&&sameShield(s.shield(),before)));
-        }
-        double weight() {
-            CombatAttempt a=attack!=null?attack:evidence.candidates.getFirst().value;
-            var s=shield(a);return Math.max(1,s==null?0:s.durability(a.raw,false));
-        }
-    }
     static boolean enabled(DamageConfig c){return c.enabled()&&(c.shieldTrackerEnabled()||c.hitEnabled()&&c.hitShieldEnabled());}
-    private static Report create(UUID id,Predicate<ShieldDamageCalculator.Snapshot> defense,EquipmentSlot slot,long now) {
-        var event=DamageHud.HISTORY.confirm(id,AttackHistory.Kind.BLOCK,a->a.contact&&a.shieldWeapon()
-                &&a.shields.stream().anyMatch(s->(slot==null||s.slot()==slot)&&defense.test(s)),now);
-        if(event==null)return null;
-        var report=new Report(event,defense,slot);reports.add(report);
-        if(reports.size()>AttackHistory.TOTAL_LIMIT)cancel(reports.removeFirst());
-        return report;
+    static void predict(CombatAttempt attack) {
+        if(!attack.contact||!attack.shieldWeapon()||ledger.containsKey(attack.sequence))return;
+        var hit=new Hit(attack);ledger.put(attack.sequence,hit);
+        while(ledger.size()>512)ledger.remove(ledger.keySet().iterator().next()); // Frozen HUD sums survive receipt eviction.
+        var candidates=attack.shields.stream().filter(s->ShieldPoses.plausible(attack,s)).toList();
+        var defense=candidates.stream().filter(ShieldDamageCalculator.Snapshot::active).findFirst()
+                .orElse(candidates.isEmpty()?null:candidates.getFirst());
+        ShieldDebug.attack(attack,defense==null?(attack.shields.isEmpty()?"no visible shield":"clear rear contact"):"predicted shield contact");
+        if(defense==null)return;
+        attach(hit,defense);apply(hit);
     }
-    private static void cancel(Report r) {
-        r.evidence.cancelled=true;
+    private static void attach(Hit hit,ShieldDamageCalculator.Snapshot defense) {
+        hit.defense=defense.frontal();
+        var key=new Key(hit.attack.target.getUUID(),defense.slot());
+        hit.shield=shields.computeIfAbsent(key,k->new Shield());
+        if(hit.shield.detached) {
+            hit.shield.generation=new Object();hit.shield.tail=null;hit.shield.known=ItemStack.EMPTY;hit.shield.detached=false;
+            TRACKER.broken(hit.attack.target.getUUID());HITS.broken(hit.attack.target.getUUID());
+        }
+        if(hit.shield.known.isEmpty())hit.shield.known=defense.shield().copy();
+        hit.generation=hit.shield.generation;
+        hit.weight=Math.max(1,hit.defense.durability(hit.attack.raw,false));
     }
-    static void blockSound(Holder<SoundEvent> sound,Vec3 position,Integer entityId) {
-        long now=CombatTiming.now();DamageHud.HISTORY.expire(now);
-        Predicate<ShieldDamageCalculator.Snapshot> defense=s->s.blocking().blockSound()
-                .map(block->block.value().location().equals(sound.value().location())).orElse(false);
-        LivingEntity target=null;
-        // Include equipment-confirmed reports so a following sound corroborates rather than duplicates them.
-        var candidates=new ArrayList<CombatAttempt>();
-        for(var entry:DamageHud.HISTORY.entries())if(!entry.cancelled&&now<entry.expires)candidates.add(entry.value);
-        for(var report:reports)if(!report.evidence.cancelled&&!report.soundSeen&&report.attack!=null
-                &&now-report.evidence.received<=report.attack.retention)candidates.add(report.attack);
-        for(var a:candidates) {
-            if(!a.contact||!a.shieldWeapon()||a.shields.stream().noneMatch(defense))continue;
-            a.samplePosition(now);
-            if(entityId!=null?a.target.getId()!=entityId:position==null||!a.near(position))continue;
-            if(target!=null&&target!=a.target)return; // A positional sound supplies no attacker or entity identity.
-            target=a.target;
-        }
-        if(target==null)return;
-        for(var r:reports)if(r.target==target&&!r.soundSeen&&!r.evidence.cancelled
-                &&now-r.evidence.received<=r.evidence.candidates.getFirst().value.retention
-                &&r.evidence.candidates.stream().anyMatch(e->e.value.shields.stream().anyMatch(defense))) {
-            r.soundSeen=true;return;
-        }
-        var report=create(target.getUUID(),defense,null,now);
-        if(report!=null)report.soundSeen=true;
+    private static ShieldDamageCalculator.Snapshot fallback(CombatAttempt attack,EquipmentSlot slot) {
+        var normal=new ItemStack(Items.SHIELD);
+        return new ShieldDamageCalculator.Snapshot(normal.get(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS),
+                attack.weapon.getDamageSource(Minecraft.getInstance().player),0,normal,attack.target instanceof Player,slot,true);
     }
-    private static boolean sameShield(ItemStack first,ItemStack second) {
-        if(first.isEmpty()||second.isEmpty())return false;
-        ItemStack a=first.copyWithCount(1),b=second.copyWithCount(1);a.setDamageValue(0);b.setDamageValue(0);
-        return ItemStack.isSameItemSameComponents(a,b);
-    }
-    static void equipment(LivingEntity target,EquipmentSlot slot,ItemStack before,ItemStack after) {
-        if(slot!=EquipmentSlot.MAINHAND&&slot!=EquipmentSlot.OFFHAND)return;
-        long now=CombatTiming.now();DamageHud.HISTORY.expire(now);
-        var key=new ShieldKey(target.getUUID(),slot);
-        serverShields.put(key,(after.isEmpty()?before:after).copy());
-        if(!before.isDamageableItem()||after.isEmpty())return;
-        int loss=after.getDamageValue()-before.getDamageValue();
-        if(!sameShield(before,after)||loss<0) {
-            for(var r:reports)if(r.target==target&&r.matches(slot,before))cancel(r);
-            for(var e:DamageHud.HISTORY.entries())if(e.value.target==target&&e.value.shields.stream().anyMatch(s->s.slot()==slot&&sameShield(s.shield(),before)))e.cancelled=true;
-            return;
-        }
-        if(loss<=0)return;
-        var batch=new ArrayList<Report>();
-        for(var r:reports)if(r.target==target&&!r.equipmentSeen&&!r.evidence.cancelled&&r.matches(slot,before))batch.add(r);
-        var possible=DamageHud.HISTORY.entries().stream().filter(e->!e.cancelled&&now<e.expires&&e.value.target==target&&e.value.contact&&e.value.shieldWeapon()
-                &&e.value.shields.stream().anyMatch(s->s.slot()==slot&&sameShield(s.shield(),before))).toList();
-        int existing=(int)batch.stream().filter(r->r.attack==null).count();
-        double budget=loss-batch.stream().mapToDouble(Report::weight).sum();
-        // Wear can confirm contacts with different cooldown/fall snapshots. Treat the packet's
-        // delta as one measured batch; predicted costs only apportion it, never gate measurement.
-        for(int i=existing;i<possible.size()&&budget>0;i++) {
-            var candidate=possible.get(i).value;
-            var shield=candidate.shields.stream().filter(s->s.slot()==slot&&sameShield(s.shield(),before)).findFirst().orElseThrow().confirmed();
-            var r=create(target.getUUID(),s->s.slot()==slot&&sameShield(s.shield(),before),slot,now);
-            if(r!=null)batch.add(r);
-            budget-=Math.max(1,shield.durability(candidate.raw,false));
-        }
-        if(batch.isEmpty())return;
-        double weight=batch.stream().mapToDouble(Report::weight).sum(),left=loss;
-        for(int i=0;i<batch.size();i++) {
-            var r=batch.get(i);r.slot=slot;r.equipmentSeen=true;
-            r.measured=i==batch.size()-1?left:loss*r.weight()/weight;left-=r.measured;
-            // The equipment slot and item are server evidence that can narrow a preceding sound.
-            if(r.attack==null)r.evidence.candidates.removeIf(e->e.value.shields.stream().noneMatch(s->s.slot()==slot&&sameShield(s.shield(),before)&&r.defense.test(s)));
-            if(r.attack!=null&&r.applied&&!r.attack.calculated)correct(r,r.measured);
-        }
-    }
-    static void resolved(AttackHistory.Resolution<CombatAttempt> result) {
-        var report=reports.stream().filter(r->r.evidence==result.evidence()).findFirst().orElse(null);
-        if(report==null)return;
-        report.attack=result.entry().value;report.shield=report.shield(report.attack);
-        if(report.shield==null){cancel(report);return;}
-        report.slot=report.shield.slot();
-        double health=report.attack.afterGear(report.shield.remaining(report.attack.raw));
-        DamageHud.queueHealth(report.attack,health,result.evidence().received);
-    }
-    static void finalizeResults(long now) {
-        for(var r:reports) {
-            if(r.evidence.cancelled||r.attack==null||r.applied)continue;
-            if(!r.attack.type.enabled(SylvyesPvPHud.DAMAGE_CONFIG.current()))continue;
-            if(r.attack.calculated)record(r,r.shield.durability(r.attack.raw,r.attack.useGear));
-            else if(r.equipmentSeen)record(r,r.measured);
-            else if(now-r.evidence.received>=r.attack.retention)record(r,r.shield.durability(r.attack.raw,false));
-        }
-        for(var r:reports)if(r.broken&&!r.breakApplied&&r.attack!=null&&r.applied) {
-            boolean waiting=reports.stream().anyMatch(other->other.target==r.target&&other.slot==r.slot&&other.broken&&!other.applied&&!other.evidence.cancelled);
-            if(!waiting){TRACKER.broken(r.target.getUUID());HITS.broken(r.target.getUUID());
-                for(var other:reports)if(other.target==r.target&&other.slot==r.slot&&other.broken){other.breakApplied=true;other.soundSeen=true;}}
-        }
-    }
-    private static void record(Report r,double amount) {
-        r.applied=true;r.recordedAmount=amount;
-        var c=SylvyesPvPHud.DAMAGE_CONFIG.current();
-        if(!enabled(c)||!r.attack.type.enabled(c)||!Double.isFinite(amount)||amount<=0)return;
-        var a=r.attack;UUID id=a.target.getUUID();String name=a.target.getName().getString();
-        if(c.shieldTrackerEnabled()&&a.target instanceof Player)r.trackerSession=TRACKER.record(id,name,amount,c.trackerSeconds()*20,c.trackerHudSeconds()*20,c.trackerHudAlwaysVisible());
-        if(c.hitEnabled()&&c.hitShieldEnabled()&&r.hitAllowed&&r.shield.remaining(a.raw)<=0&&DamageHud.allowDisplay(a.sequence)) {
-            r.hitSession=HITS.record(id,name,amount,c.hitSeconds()*20,c.hitSeconds()*20,false);
+    private static void apply(Hit hit) {
+        if(hit.applied||hit.defense==null)return;
+        hit.applied=true;hit.amount=hit.defense.durability(hit.attack.raw,hit.attack.useGear);
+        var c=SylvyesPvPHud.DAMAGE_CONFIG.current();if(!enabled(c)||!hit.attack.type.enabled(c))return;
+        var a=hit.attack;var id=a.target.getUUID();String name=a.target.getName().getString();
+        int age=(int)Math.min(Integer.MAX_VALUE,Math.max(0,CombatTiming.now()-a.created)/50);
+        // Rare server-proven contacts that could not be predicted still inherit the
+        // original attack's deadlines; optional evidence cannot resurrect an old hit.
+        if(c.shieldTrackerEnabled()&&a.target instanceof Player&&age<c.trackerSeconds()*20
+                &&(c.trackerHudAlwaysVisible()||age<c.trackerHudSeconds()*20))
+            hit.trackerReceipt=TRACKER.record(id,name,hit.amount,c.trackerSeconds()*20-age,Math.max(1,c.trackerHudSeconds()*20-age),c.trackerHudAlwaysVisible(),true);
+        if(c.hitEnabled()&&c.hitShieldEnabled()&&hit.hitAllowed&&age<c.hitSeconds()*20&&DamageHud.allowDisplay(a.sequence)) {
+            hit.hitReceipt=HITS.record(id,name,hit.amount,c.hitSeconds()*20-age,c.hitSeconds()*20-age,false,true);
             hitBlocks=a.blocks;DamageHud.clearHealthDisplay();shieldHitVisible=true;
         }
     }
-    private static void correct(Report r,double amount) {
-        double difference=amount-r.recordedAmount;
-        TRACKER.adjust(r.target.getUUID(),r.trackerSession,difference);HITS.adjust(r.target.getUUID(),r.hitSession,difference);
-        r.recordedAmount=amount;
+    private static void update(Hit hit,double amount,boolean estimated) {
+        double delta=amount-hit.amount;int quality=(estimated?1:0)-(hit.estimated?1:0);
+        TRACKER.adjust(hit.attack.target.getUUID(),hit.trackerReceipt,delta,quality);
+        HITS.adjust(hit.attack.target.getUUID(),hit.hitReceipt,delta,quality);
+        hit.amount=amount;hit.estimated=estimated;
     }
-    static void broken(LivingEntity target,EquipmentSlot slot) {
-        var key=new ShieldKey(target.getUUID(),slot);
-        ItemStack known=serverShields.getOrDefault(key,target.getItemBySlot(slot));
-        if(known.get(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS)==null)return;
-        long now=CombatTiming.now();DamageHud.HISTORY.expire(now);
-        var batch=new ArrayList<Report>();
-        for(var r:reports)if(r.target==target&&!r.evidence.cancelled&&!r.equipmentSeen&&r.matches(slot,known))batch.add(r);
+    private static void confirm(Hit hit) {
+        if(hit.defense==null)attach(hit,fallback(hit.attack,EquipmentSlot.OFFHAND));
+        apply(hit);DamageHud.resetConfirmedFall(hit.attack);hit.classification=hit.wear?Classification.MEASURED:Classification.BLOCKED;
+        if(hit.attack.entry!=null)hit.attack.entry.resolved=true;
+        double health=hit.attack.afterGear(hit.defense.remaining(hit.attack.raw));
+        if(health>0)DamageHud.queueHealth(hit.attack,health,CombatTiming.now());
+    }
+    private static boolean blockSoundMatches(Hit hit,Holder<SoundEvent> sound) {
+        var defense=hit.defense==null?fallback(hit.attack,EquipmentSlot.OFFHAND):hit.defense;
+        return defense.blocking().blockSound().map(s->s.value().location().equals(sound.value().location())).orElse(false);
+    }
+    static void blockSound(Holder<SoundEvent> sound,Vec3 position,Integer entityId) {
+        long now=CombatTiming.now();Hit match=null;LivingEntity target=null;
+        for(var hit:ledger.values()) {
+            if(!hit.current()||!hit.recent(now)||hit.sound||hit.classification==Classification.HEALTH||!blockSoundMatches(hit,sound))continue;
+            hit.attack.samplePosition(now);
+            if(entityId!=null?hit.attack.target.getId()!=entityId:position==null||!hit.attack.near(position))continue;
+            if(target!=null&&target!=hit.attack.target)return;
+            target=hit.attack.target;if(match==null)match=hit;
+        }
+        if(match!=null){match.sound=true;ShieldDebug.signal("sound");confirm(match);}
+    }
+    static void status(LivingEntity target,byte event) {
+        ShieldDebug.signal(event==29?"block status":"disable status");
+        if(event==30)return; // Legacy disable feedback is not an item breaking.
+        long now=CombatTiming.now();
+        for(var hit:ledger.values())if(hit.attack.target==target&&hit.current()&&hit.recent(now)&&!hit.status&&hit.classification!=Classification.HEALTH) {
+            hit.status=true;confirm(hit);return;
+        }
+    }
+    private static boolean slotMatches(Hit hit,LivingEntity target,EquipmentSlot slot) {
+        return hit.attack.target==target&&hit.current()&&(hit.defense==null||hit.defense.slot()==slot)&&hit.classification!=Classification.HEALTH;
+    }
+    private static void distribute(Batch batch) {
+        var members=batch.hits.stream().filter(h->h.classification!=Classification.HEALTH).toList();
+        double weight=members.stream().mapToDouble(h->h.weight).sum(),left=batch.total;
+        for(int i=0;i<members.size();i++) {
+            var hit=members.get(i);double amount=i==members.size()-1?left:batch.total*hit.weight/weight;left-=amount;
+            if(!hit.attack.calculated)update(hit,amount,hit.uncertain);
+        }
+    }
+    private static boolean blockingItem(ItemStack item){return item.is(Items.SHIELD)||item.has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS);}
+    static void equipment(LivingEntity target,EquipmentSlot slot,ItemStack before,ItemStack after) {
+        if(slot!=EquipmentSlot.MAINHAND&&slot!=EquipmentSlot.OFFHAND)return;
+        if(!blockingItem(before)&&!blockingItem(after))return;
+        var key=new Key(target.getUUID(),slot);var shield=shields.computeIfAbsent(key,k->new Shield());
+        if(!blockingItem(after)){if(blockingItem(before))shield.known=before.copy();shield.detached=true;return;}
+        if(shield.detached||!before.isEmpty()&&!blockingItem(before)||!shield.known.isEmpty()&&!ItemStack.isSameItem(shield.known,after)) {
+            shield.generation=new Object();shield.tail=null;shield.detached=false;
+            TRACKER.broken(target.getUUID());HITS.broken(target.getUUID());
+            shield.known=after.copy();return;
+        }
+        int previous=before.getDamageValue(),current=after.getDamageValue();
+        // A lower/stale durability observation alone cannot prove a replacement. TCP
+        // normally orders these, but proxies can replay sanitized/cached item snapshots.
+        previous=Math.max(previous,shield.known.getDamageValue());
+        if(current<previous)return;
+        shield.known=after.copy();
+        int loss=current-previous;if(loss<=0)return;
+        ShieldDebug.signal("wear");long now=CombatTiming.now();
+        var batch=new ArrayList<Hit>();
+        for(var hit:ledger.values())if(slotMatches(hit,target,slot)&&!hit.wear&&(hit.applied||hit.recent(now))) {
+            if(hit.defense==null)attach(hit,fallback(hit.attack,slot));
+            apply(hit);hit.wear=true;batch.add(hit);
+        }
         if(batch.isEmpty()) {
-            var r=create(target.getUUID(),s->s.slot()==slot&&sameShield(s.shield(),known),slot,now);
-            if(r!=null)batch.add(r);
+            // A server update can split a previously coalesced batch. Extend its measurement,
+            // never add the original predictions a second time or refresh their timers.
+            if(shield.tail!=null&&shield.tail.hits.stream().anyMatch(h->h.recent(now))) {
+                shield.tail.total+=loss;distribute(shield.tail);
+            }
+            return;
         }
-        double remaining=Math.max(0,known.getMaxDamage()-known.getDamageValue());
-        double weight=batch.stream().mapToDouble(Report::weight).sum(),left=remaining;
-        for(int i=0;i<batch.size();i++) {
-            var r=batch.get(i);r.slot=slot;r.broken=true;r.equipmentSeen=true;
-            r.measured=i==batch.size()-1?left:remaining*r.weight()/weight;left-=r.measured;
-            if(r.attack!=null&&r.applied&&!r.attack.calculated)correct(r,r.measured);
+        var measurement=new Batch(batch,loss);shield.tail=measurement;
+        for(var hit:batch){hit.batch=measurement;confirm(hit);}
+        distribute(measurement);
+    }
+    static double health(CombatAttempt attack) {
+        var hit=ledger.get(attack.sequence);if(hit==null)return attack.unblocked;
+        if(hit.defense!=null) {
+            double partial=attack.afterGear(hit.defense.remaining(attack.raw));
+            if(partial>0&&partial<attack.unblocked)return partial;
         }
-        for(var r:reports)if(r.target==target&&r.matches(slot,known))r.broken=true;
-        serverShields.remove(key);
+        if((hit.sound||hit.status)&&hit.defense!=null) {
+            double remaining=attack.afterGear(hit.defense.remaining(attack.raw));
+            return remaining>0?remaining:Math.max(0,attack.before-attack.target.getHealth());
+        }
+        if(hit.wear) {
+            // Observed wear is a batch measurement, not a provisional health/shield
+            // choice. A health event can reveal a partial block hidden by sanitized
+            // components; never throw away that exact aggregate measurement.
+            hit.uncertain=true;if(hit.applied)update(hit,hit.amount,true);
+            return attack.unblocked;
+        }
+        hit.classification=Classification.HEALTH;
+        if(hit.applied)update(hit,0,false);
+        if(hit.batch!=null)distribute(hit.batch);
+        ShieldDebug.signal("health correction");return attack.unblocked;
+    }
+    static CombatAttempt lateHealth(LivingEntity target) {
+        long now=CombatTiming.now();
+        for(var hit:ledger.values())if(hit.attack.target==target&&hit.current()&&hit.recent(now)&&hit.wear
+                &&!hit.sound&&!hit.status&&!hit.attack.healthObserved&&!hit.attack.healthApplied&&hit.classification!=Classification.HEALTH)return hit.attack;
+        return null;
     }
     static void healthHit(UUID id) {
-        for(var r:reports)if(r.target.getUUID().equals(id))r.hitAllowed=false;
+        for(var hit:ledger.values())if(hit.attack.target.getUUID().equals(id))hit.hitAllowed=false;
         HITS.reset(id);HITS.dismiss();shieldHitVisible=false;
     }
-    static void otherAttacker(int entityId) {
-        for(var r:reports)if(r.target.getId()==entityId&&!r.equipmentSeen)cancel(r);
+    static void otherAttacker(int entityId){
+        ShieldDebug.signal("other attacker (uncertain attribution)");
+        for(var hit:ledger.values())if(hit.attack.target.getId()==entityId){hit.uncertain=true;if(hit.applied&&!hit.estimated&&hit.classification!=Classification.HEALTH)update(hit,hit.amount,true);}
+    }
+    static void broken(LivingEntity target,EquipmentSlot slot) {
+        var shield=shields.get(new Key(target.getUUID(),slot));if(shield==null)return;
+        ShieldDebug.signal("break");
+        var pending=ledger.values().stream().filter(h->slotMatches(h,target,slot)&&!h.wear).toList();
+        boolean unknown=shield.known.getMaxDamage()<=0;
+        double remaining=unknown?pending.stream().mapToDouble(h->h.amount).sum():Math.max(0,shield.known.getMaxDamage()-shield.known.getDamageValue());
+        if(!pending.isEmpty()) {
+            var batch=new Batch(pending,remaining);
+            for(var hit:pending){apply(hit);hit.uncertain|=unknown;hit.wear=true;hit.sound=true;hit.status=true;hit.batch=batch;confirm(hit);}
+            distribute(batch);
+        }
+        TRACKER.broken(target.getUUID());HITS.broken(target.getUUID());
+        shield.generation=new Object();shield.tail=null;shield.detached=true;
     }
     static void died(UUID id) {
-        TRACKER.reset(id);HITS.reset(id);
-        reports.removeIf(r->{if(!r.target.getUUID().equals(id))return false;cancel(r);return true;});
-        serverShields.keySet().removeIf(k->k.target().equals(id));
+        ShieldPoses.remove(id);TRACKER.reset(id);HITS.reset(id);ledger.values().removeIf(h->h.attack.target.getUUID().equals(id));
+        shields.keySet().removeIf(k->k.player().equals(id));
     }
     static void tick() {
-        TRACKER.tick();HITS.tick();long now=CombatTiming.now();
-        reports.removeIf(r->r.evidence.cancelled||r.attack!=null&&(r.attack.target.isRemoved()||!r.attack.type.enabled(SylvyesPvPHud.DAMAGE_CONFIG.current())
-                ||now-r.evidence.received>r.attack.retention&&r.applied&&(r.attack.calculated||r.equipmentSeen
-                ||!TRACKER.retains(r.target.getUUID(),r.trackerSession)&&!HITS.retains(r.target.getUUID(),r.hitSession))));
-        var c=SylvyesPvPHud.DAMAGE_CONFIG.current();
+        TRACKER.tick();HITS.tick();long now=CombatTiming.now();var c=SylvyesPvPHud.DAMAGE_CONFIG.current();
+        ledger.values().removeIf(h->h.attack.target.isRemoved()||!h.attack.type.enabled(c)
+                ||!h.recent(now)&&!TRACKER.retains(h.attack.target.getUUID(),h.trackerReceipt)&&!HITS.retains(h.attack.target.getUUID(),h.hitReceipt));
+        shields.keySet().removeIf(k->ledger.values().stream().noneMatch(h->h.attack.target.getUUID().equals(k.player())));
         if(!c.enabled()){reset();return;}
         if(!c.shieldTrackerEnabled())TRACKER.resetAll();
         if(!c.hitEnabled()||!c.hitShieldEnabled()){HITS.resetAll();shieldHitVisible=false;}
-        // Evidence remains active even when both shield displays are disabled.
-        serverShields.keySet().removeIf(key->reports.stream().noneMatch(r->r.target.getUUID().equals(key.target())&&(r.slot==null||r.slot==key.slot()))
-                &&DamageHud.HISTORY.entries().stream().noneMatch(e->e.target.equals(key.target())));
     }
     static boolean hitVisible(){return shieldHitVisible&&Double.isFinite(HITS.amount());}
-    static String hitText(DamageConfig c){return DamageText.format(c.hitShieldTemplate(),hitBlocks,HITS.amount());}
+    static String hitText(DamageConfig c){return DamageText.format(c.hitShieldTemplate(),hitBlocks,HITS.amount(),HITS.estimated());}
     static void resetTracker(){TRACKER.resetAll();}
-    static void reset(){for(var r:reports)cancel(r);reports.clear();serverShields.clear();TRACKER.resetAll();HITS.resetAll();shieldHitVisible=false;}
-    private ShieldDamageHud(){}
+    static void reset(){ledger.clear();shields.clear();TRACKER.resetAll();HITS.resetAll();shieldHitVisible=false;ShieldPoses.reset();}
 }

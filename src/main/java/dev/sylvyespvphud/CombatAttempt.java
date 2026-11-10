@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3;
 final class CombatAttempt {
     final LivingEntity target;
     final ItemStack weapon;
+    final Vec3 attackerPosition;
     final DamageWeapon type;
     final Object token;
     final double before, blocks, raw, unblocked, armor, toughness;
@@ -20,13 +21,14 @@ final class CombatAttempt {
     final long sequence=++nextSequence;
     final long fallGeneration=DamageHud.fallGeneration;
     final long created, retention, settling;
-    boolean contact, healthApplied, totem, contaminated;
+    boolean contact, healthApplied, healthObserved, totem, contaminated;
     AttackHistory.Entry<CombatAttempt> entry;
     private record Position(long time,Vec3 point) {}
     private final List<Position> positions=new ArrayList<>();
 
     CombatAttempt(LivingEntity target,ItemStack weapon,double raw,double blocks,boolean critical,boolean smash,
                   List<ShieldDamageCalculator.Snapshot> shields,Object token,boolean contact) {
+        attackerPosition=net.minecraft.client.Minecraft.getInstance().player.position();
         this.target=target;this.weapon=weapon.copy();this.raw=raw;this.blocks=blocks;this.critical=critical;this.smash=smash;
         this.shields=List.copyOf(shields);this.token=token;this.contact=contact;type=DamageWeapon.of(weapon);before=target.getHealth();
         var config=SylvyesPvPHud.DAMAGE_CONFIG.current();calculated=config.calculatedDamage();useGear=calculated&&config.useEnemyGear();
@@ -54,5 +56,5 @@ final class CombatAttempt {
         positions.add(new Position(now,point));
     }
     boolean near(Vec3 position) {return positions.stream().anyMatch(p->p.point().distanceToSqr(position)<=.25);}
-    boolean shieldWeapon(){return type==DamageWeapon.MACE||type==DamageWeapon.SPEAR;}
+    boolean shieldWeapon(){return type!=DamageWeapon.OTHER;}
 }

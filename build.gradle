@@ -1,5 +1,5 @@
 plugins { id 'net.fabricmc.fabric-loom' version '1.17.20' }
-version = '1.0.0'
+version = '1.2.15-shield-rework.1'
 group = 'dev.sylvyespvphud'
 repositories { mavenCentral(); maven { url = 'https://maven.terraformersmc.com/releases/' } }
 dependencies {
@@ -26,17 +26,39 @@ fabricApi {
 // Keep feature verification focused when running client checks locally.
 tasks.named('processGametestResources') {
     def combatTests = providers.gradleProperty('combatTests').isPresent()
+    def paperTests = providers.gradleProperty('paperShieldIntegration').isPresent()
+    def predictionTests = providers.gradleProperty('shieldPredictionTests').isPresent()
     def reachOutlineTests = providers.gradleProperty('reachOutlineTests').isPresent()
     inputs.property('combatTests', combatTests)
+    inputs.property('paperTests', paperTests)
+    inputs.property('predictionTests', predictionTests)
     inputs.property('reachOutlineTests', reachOutlineTests)
-    if (combatTests || reachOutlineTests) filesMatching('fabric.mod.json') {
+    filesMatching('fabric.mod.json') {
         filter { line ->
             def json = new groovy.json.JsonSlurper().parseText(line)
             json.entrypoints['fabric-client-gametest'] = json.entrypoints['fabric-client-gametest'].findAll {
-                reachOutlineTests ? it.endsWith('ReachOutlinesSmokeTest') :
-                        it.endsWith('HudSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') || it.endsWith('SustainedCombatSmokeTest')
+                paperTests ? it.endsWith('PaperShieldIntegrationTest') :
+                    predictionTests ? it.endsWith('ShieldPredictionSmokeTest') :
+                    reachOutlineTests ? it.endsWith('ReachOutlinesSmokeTest') :
+                    combatTests ? it.endsWith('HudSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') || it.endsWith('SustainedCombatSmokeTest') || it.endsWith('ShieldPredictionSmokeTest') || it.endsWith('RepotSmokeTest') :
+                    !it.endsWith('PaperShieldIntegrationTest')
             }
             groovy.json.JsonOutput.toJson(json)
         }
     }
+}
+
+// The fixture and the pinned server are deliberately outside the distributable mod.
+tasks.register('preparePaperShieldIntegration', Exec) {
+    environment 'JAVA_HOME', javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }.get().metadata.installationPath.asFile.absolutePath
+    commandLine 'python3', 'integration/paper/prepare.py'
+}
+tasks.named('runClientGameTest') {
+    environment 'SHIELD_PROJECT_ROOT', rootProject.projectDir.absolutePath
+    if (providers.gradleProperty('paperShieldIntegration').isPresent()) dependsOn 'preparePaperShieldIntegration'
+}
+tasks.register('runPaperShieldIntegration', Exec) {
+    description = 'Verify visible shield prediction against checksum-pinned Paper 26.2 build 135.'
+    environment 'JAVA_HOME', javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }.get().metadata.installationPath.asFile.absolutePath
+    commandLine './gradlew', 'runClientGameTest', '-PpaperShieldIntegration', '-PwithoutModMenu'
 }

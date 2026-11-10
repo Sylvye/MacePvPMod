@@ -1,0 +1,11 @@
+# Isolated Paper shield check
+
+Run `./gradlew runPaperShieldIntegration` with Java 25, Python 3, curl, and a graphical Minecraft session available. This launches only `PaperShieldIntegrationTest`; ordinary client checks do not start Paper. The task downloads **Paper 26.2 build 135**, verifies SHA-256 `ef3dbc68b013deafdbbee3bebf1ba351671ebcda94a8f136809b7532d5ba2fe1`, and compiles the fixture against that exact server/API. A checksum mismatch stops the task.
+
+Each case uses a disposable server under `build/run/paper-shield`, bound to `127.0.0.1` on an ephemeral port. No installed Minecraft configuration, public server, or port 25565 is touched. Paper's test process receives its EULA startup flag. The fixture JAR and packet fault injector are test-only and are excluded from the shipped HUD.
+
+The four servers use default settings, item obfuscation, shield damage-tick suppression, and both settings together. The fixture verifies the effective Paper configuration and provides a real server player with an ordinary vanilla shield. Attacks go through `MultiPlayerGameMode.attack` and the normal outgoing packet hook. The fixture writes contacts, wear, and health outcomes to disk; production HUD code has no access to those records.
+
+The test checks both damage modes, sustained varied-cooldown attacks, completely missing optional shield feedback, missing use flags and item components, movement, rear attacks, health corrections, visible custom partial/zero-cost blocks, physical breaks, replacement without resetting tracking, and actual falling mace smashes. Delayed observations at 100/300/800 ms are batched, duplicated, and reordered. Reported measurements must equal ground truth for completed observable batches; hidden or absent measurements remain explicitly estimated. Profile tests check enabled baseline and exact-address server-bound selection, including the first attack after joining.
+
+Artifacts are `build/paper-fixture/evidence.json`, server `console.log`/`fixture-truth.json`, and screenshots under `build/verification/shield`. Screenshots are copied outside the disposable client run directory so later combat checks cannot delete them. Inspect the rendered text as well as the recorded totals. These are automated loopback Paper tests, not public-server playtesting.

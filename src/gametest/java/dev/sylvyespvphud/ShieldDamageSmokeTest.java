@@ -70,7 +70,7 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
                     target.setPos(oldPosition.add(3,0,0)); // Sound still refers to the earlier server position.
                     var sound=target.getOffhandItem().get(DataComponents.BLOCKS_ATTACKS).blockSound().orElseThrow();
                     mc.getConnection().handleSoundEvent(new ClientboundSoundPacket(sound,target.getSoundSource(),oldPosition.x,oldPosition.y,oldPosition.z,1,1,0));
-                    check(DamageHud.visibleHit().isEmpty(),"Block must wait for reconciliation");
+                    check(!displays||ShieldDamageHud.hitVisible(),"Shield prediction is immediate");
                     clock.settle(mc);
                     near(0,CumulativeDamageTracker.total(target.getUUID()),"Quick raised shield counted as health damage");
                     near(displays?Math.floor(raw)+1:0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Delayed positional block confirmation");
@@ -89,7 +89,7 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
                 target.syncPacketPositionCodec(rendered.x,rendered.y,rendered.z);
                 configure(mc,true,true);fresh(target);p.fallDistance=8;double savedSmash=MaceDamageCalculator.atAttack(p,target);DamageHud.attacked(target);
                 clock.advance(50);p.fallDistance=0;DamageHud.attacked(target);clock.advance(300);health(mc,target);clock.settle(mc);
-                near(savedSmash,DamageHud.visibleHitAmount(),"Weak follow-up must not replace pending smash");
+                check(ShieldDamageHud.hitVisible(),"Late older health result cannot replace newer shield prediction");
                 near(savedSmash,CumulativeDamageTracker.total(target.getUUID()),"Confirmed smash must not be suppressed by a weak follow-up");
                 health(mc,target);clock.settle(mc);check(CumulativeDamageTracker.total(target.getUUID())>20,"Two ordered confirmations should resolve both saved attacks");
 
@@ -101,8 +101,8 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
                     near(0,CumulativeDamageTracker.total(target.getUUID()),"Full block cannot add health damage");
                 }
                 configure(mc,true,true);fresh(target);p.fallDistance=3;DamageHud.attacked(target);health(mc,target);sound(mc,target);clock.settle(mc);
-                check(DamageHud.visibleHit().isEmpty(),"Contradictory health/block evidence must stay uncounted");
-                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Conflicting evidence changed shield total");
+                check(!ShieldDamageHud.hitVisible(),"Attributed health evidence retracts its provisional shield contribution");
+                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Later sound cannot revive a corrected prediction");
 
                 configure(mc,true,true);fresh(target);p.fallDistance=3;double raw=MaceDamageCalculator.atAttack(p,target);
                 target.setItemSlot(EquipmentSlot.OFFHAND,shield(.5f));DamageHud.attacked(target);sound(mc,target);clock.settle(mc);
@@ -125,16 +125,16 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
 
                 configure(mc,true,true);fresh(target);fresh(other);other.setPos(target.position());p.fallDistance=3;
                 DamageHud.attacked(target);DamageHud.attacked(other);sound(mc,target);clock.settle(mc);
-                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Ambiguous positional sound must not choose a target");
+                check(ShieldDamageHud.TRACKER.total(target.getUUID())>0,"Ambiguous sound must preserve local estimate");
                 var blockSound=target.getOffhandItem().get(DataComponents.BLOCKS_ATTACKS).blockSound().orElseThrow();
                 mc.getConnection().handleSoundEntityEvent(new ClientboundSoundEntityPacket(blockSound,target.getSoundSource(),target,1,1,0));
                 clock.settle(mc);check(ShieldDamageHud.TRACKER.total(target.getUUID())>0,"Entity-bound sound identifies target directly");
-                near(0,ShieldDamageHud.TRACKER.total(other.getUUID()),"Other target must remain untouched");
+                check(ShieldDamageHud.TRACKER.total(other.getUUID())>0,"Other target keeps independent local estimate");
 
                 configure(mc,true,true);fresh(target);p.fallDistance=3;DamageHud.attacked(target);
                 mc.getConnection().handleDamageEvent(new ClientboundDamageEventPacket(target,p.getMainHandItem().getDamageSource(other)));
                 sound(mc,target);equip(mc,target,10);clock.settle(mc);
-                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Another attacker invalidates local attribution");
+                check(ShieldDamageHud.TRACKER.total(target.getUUID())>0&&ShieldDamageHud.TRACKER.estimated(),"Another attacker marks attribution uncertain without wiping prediction");
                 configure(mc,true,true);fresh(target);DamageHud.attacked(target);sound(mc,target);DamageHud.playerDied(target.getUUID());clock.settle(mc);
                 check(DamageHud.visibleHit().isEmpty(),"Death cancels delayed result");
                 configure(mc,true,true);fresh(target);DamageHud.attacked(target);sound(mc,target);p.setHealth(0);clock.tick(mc);p.setHealth(20);clock.settle(mc);
@@ -144,7 +144,7 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
                 near(saved,DamageHud.visibleHitAmount(),"Later fall state cannot change a saved smash");
                 near(4,p.fallDistance,"Delayed smash confirmation cannot reset a new fall");
 
-                configure(mc,true,true);fresh(target);p.setYRot(180);p.setXRot(0);
+                configure(mc,true,true);fresh(target);other.setPos(p.position().add(100,0,0));p.setYRot(180);p.setYHeadRot(180);p.setXRot(0);
                 p.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_SPEAR));
                 double jab=MaceDamageCalculator.effectiveAttackDamage(p);
                 DamageHud.spearJab(p.getMainHandItem().get(DataComponents.PIERCING_WEAPON));
@@ -160,10 +160,10 @@ public final class ShieldDamageSmokeTest implements FabricClientGameTest {
                 DamageHud.spearJab(p.getMainHandItem().get(DataComponents.PIERCING_WEAPON));health(mc,target);clock.settle(mc);
                 near(oldestJab,DamageHud.visibleHitAmount(),"Different off-ray spear predictions use the oldest saved estimate");
                 p.removeEffect(net.minecraft.world.effect.MobEffects.STRENGTH);
-                configure(mc,true,true);fresh(target);DamageHud.attacked(target);clock.advance(6001);sound(mc,target);health(mc,target);clock.settle(mc);
+                configure(mc,true,true);fresh(target);DamageHud.attacked(target);for(int i=0;i<25;i++)clock.tick(mc);clock.advance(6001);sound(mc,target);health(mc,target);clock.settle(mc);
                 check(DamageHud.visibleHit().isEmpty(),"Expired attacks cannot be revived");
                 mc.level.removeEntity(target.getId(),net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
-                configure(mc,true,true);fresh(other);p.fallDistance=3;DamageHud.attacked(other);sound(mc,other);
+                configure(mc,true,true);fresh(other);other.setPos(p.position().add(0,0,2));p.fallDistance=3;DamageHud.attacked(other);sound(mc,other);
                 check(!DamageHud.HISTORY.entries().isEmpty(),"Disconnect fixture must leave a pending result");
               }
             });

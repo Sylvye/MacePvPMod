@@ -50,7 +50,8 @@ public final class DamageHud {
     private static final DamageDeathMarkers deadPlayers=new DamageDeathMarkers();
     private static boolean localPlayerDead;
     private DamageHud() {}
-    static void remember(CombatAttempt candidate) {
+    static void remember(CombatAttempt candidate){remember(candidate,true);}
+    private static void remember(CombatAttempt candidate,boolean predictShield) {
         if(candidate.entry!=null)return;
         long now=CombatTiming.now(),remaining=candidate.created+candidate.retention-now;
         if(remaining<=0)return;
@@ -59,13 +60,15 @@ public final class DamageHud {
         }
         if(candidate.target instanceof Player player&&player.isAlive()&&!player.isDeadOrDying())deadPlayers.revive(player.getUUID());
         candidate.entry=HISTORY.add(candidate.target.getUUID(),candidate,now,remaining,candidate.settling);
+        if(predictShield)ShieldDamageHud.predict(candidate);
     }
     static void clearPending() {
-        HISTORY.clear();healthResults.clear();reportedHealth.clear();spearFallbacks.clear();fallbackUncertainUntil=Long.MIN_VALUE;latestDisplayAttack=Long.MIN_VALUE;previousFall=Double.NaN;fallGeneration++;
+        HISTORY.clear();healthResults.clear();reportedHealth.clear();ShieldDamageHud.reset();spearFallbacks.clear();fallbackUncertainUntil=Long.MIN_VALUE;latestDisplayAttack=Long.MIN_VALUE;previousFall=Double.NaN;fallGeneration++;
     }
     public static void attacked(Entity entity) {
         Minecraft mc=Minecraft.getInstance();
-        if(mc.player==null||!(entity instanceof LivingEntity target))return;
+        if(mc.player==null||mc.level==null||!(entity instanceof LivingEntity target))return;
+        if(level!=mc.level)tick(mc);
         var config=SylvyesPvPHud.DAMAGE_CONFIG.current();var weapon=mc.player.getMainHandItem().copy();
         if(!config.enabled()||(!config.hitEnabled()&&!config.trackerEnabled()&&!config.shieldTrackerEnabled())||!DamageWeapon.of(weapon).enabled(config))return;
         observeFall(mc);
@@ -97,6 +100,7 @@ public final class DamageHud {
         var mc=Minecraft.getInstance();var config=SylvyesPvPHud.DAMAGE_CONFIG.current();
         if(mc.player==null||mc.level==null||!config.enabled()||(!config.hitEnabled()&&!config.trackerEnabled()&&!config.shieldTrackerEnabled())||!config.spearEnabled())return;
         ItemStack weapon=mc.player.getMainHandItem().copy();if(DamageWeapon.of(weapon)!=DamageWeapon.SPEAR)return;
+        if(level!=mc.level)tick(mc);
         double base=MaceDamageCalculator.effectiveAttackDamage(mc.player);
         var snapshot=captureSpear(mc,weapon,target->base+MaceDamageCalculator.enchantmentBonus(weapon,target));
         var hits=ProjectileUtil.getHitEntitiesAlong(mc.player,mc.player.getAttackRangeWith(weapon),e->PiercingWeapon.canHitEntity(mc.player,e),ClipContext.Block.COLLIDER)
@@ -108,7 +112,6 @@ public final class DamageHud {
         var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return;
         if(!(mc.level.getEntity(packet.entityId()) instanceof LivingEntity target))return;
         if(packet.sourceCauseId()!=mc.player.getId()) {
-            HISTORY.discard(target.getUUID());healthResults.removeIf(r->r.attack.target==target);
             for(var snapshot:spearFallbacks) {
                 var attack=snapshot.attacks.get(target.getUUID());if(attack!=null)attack.contaminated=true;
             }
@@ -118,10 +121,22 @@ public final class DamageHud {
         if(DamageWeapon.of(mc.player.getMainHandItem())==DamageWeapon.SPEAR&&now>=fallbackUncertainUntil&&HISTORY.entries().stream().noneMatch(e->e.value.target==target&&!e.cancelled&&now<e.expires)) {
             for(var snapshot:spearFallbacks)if(snapshot.expires>now) {
                 var attack=snapshot.attacks.get(target.getUUID());
-                if(attack!=null&&!attack.contaminated&&attack.entry==null){attack.contact=true;remember(attack);}
+                // An off-ray fallback is an attribution hypothesis for this health packet,
+                // not a second local shield contact for every retained spear swing.
+                if(attack!=null&&!attack.contaminated&&attack.entry==null){attack.contact=true;remember(attack,false);}
             }
         }
-        HISTORY.confirm(target.getUUID(),AttackHistory.Kind.HEALTH,a->a.contact,now);
+        if(HISTORY.entries().stream().noneMatch(e->e.value.target==target&&!e.cancelled&&!e.resolved&&e.expires>now)) {
+            var measured=ShieldDamageHud.lateHealth(target);
+            if(measured!=null){measured.healthObserved=true;queueHealth(measured,ShieldDamageHud.health(measured),now);return;}
+        }
+        var observation=HISTORY.confirm(target.getUUID(),AttackHistory.Kind.HEALTH,a->a.contact,now);
+        if(observation!=null)observation.candidates.stream().filter(e->!e.value.healthObserved).findFirst().ifPresent(e->{
+            e.value.healthObserved=true;
+            // Retract the matching provisional shield contribution on attributed health
+            // evidence now; a later optional block sound must not erase this observation.
+            ShieldDamageHud.health(e.value);
+        });
     }
     private static void evaluateSpearCharge(Minecraft mc) {
         long time=CombatTiming.now();spearFallbacks.removeIf(snapshot->snapshot.expires<=time);
@@ -153,9 +168,11 @@ public final class DamageHud {
     public static void entityMoved(int entityId) {
         long now=CombatTiming.now();
         for(var entry:HISTORY.entries())if(entry.value.target.getId()==entityId)entry.value.samplePosition(now);
+        var mc=Minecraft.getInstance();if(mc.level!=null&&mc.level.getEntity(entityId) instanceof LivingEntity target)ShieldPoses.sample(target);
     }
     public static void entityEvent(Entity entity,byte event) {
         if(entity instanceof LivingEntity living) {
+            if(event==29||event==30)ShieldDamageHud.status(living,event);
             if(event==47)ShieldDamageHud.broken(living,EquipmentSlot.MAINHAND);
             if(event==48)ShieldDamageHud.broken(living,EquipmentSlot.OFFHAND);
         }
@@ -172,7 +189,7 @@ public final class DamageHud {
             if(!localPlayerDead){ShieldDamageHud.reset();clearPending();spearContacts.clear();displayTicks=0;hit="";CumulativeDamageTracker.resetAll(true);deadPlayers.clear();localPlayerDead=true;}
             CumulativeDamageTracker.tick();return;
         }
-        localPlayerDead=false;observeFall(mc);
+        localPlayerDead=false;observeFall(mc);ShieldPoses.tick(mc);
         ShieldDamageHud.tick();
         if(displayTicks>0)displayTicks--;
         CumulativeDamageTracker.tick();
@@ -187,13 +204,16 @@ public final class DamageHud {
         }
         for(var result:HISTORY.resolve(now).stream()
                 .sorted(java.util.Comparator.comparingLong(r->r.entry().value.sequence)).toList()) {
-            if(result.evidence().kind==AttackHistory.Kind.BLOCK)ShieldDamageHud.resolved(result);
-            else queueHealth(result.entry().value,result.entry().value.unblocked,result.evidence().received);
+            if(result.evidence().kind==AttackHistory.Kind.HEALTH)
+                queueHealth(result.entry().value,ShieldDamageHud.health(result.entry().value),result.evidence().received);
         }
         finalizeHealth(now);
-        ShieldDamageHud.finalizeResults(now);
         for(var id:deadPlayers.ids())if(HISTORY.entries().stream().noneMatch(e->e.target.equals(id)))CumulativeDamageTracker.reset(id);
         evaluateSpearCharge(mc);
+    }
+    public static void profileChanged() {
+        var mc=Minecraft.getInstance();level=mc.level;clearPending();spearContacts.clear();clearHealthDisplay();
+        CumulativeDamageTracker.resetAll();deadPlayers.clear();localPlayerDead=false;
     }
     static void clearHealthDisplay(){displayTicks=0;hit="";}
     static void queueHealth(CombatAttempt attack,double estimate,long received) {
@@ -222,13 +242,16 @@ public final class DamageHud {
     }
     private static long latestDisplayAttack=Long.MIN_VALUE;
     static boolean allowDisplay(long sequence){if(sequence<latestDisplayAttack)return false;latestDisplayAttack=sequence;return true;}
+    static void resetConfirmedFall(CombatAttempt attack) {
+        if(attack.smash&&attack.fallGeneration==fallGeneration&&HISTORY.entries().stream().noneMatch(e->e.value.sequence>attack.sequence)) {
+            Minecraft.getInstance().player.resetFallDistance();observeFall(Minecraft.getInstance());
+        }
+    }
     private static void show(CombatAttempt attack,double amount) {
         if(!Double.isFinite(amount)||amount<=0)return;var config=SylvyesPvPHud.DAMAGE_CONFIG.current();
         if(!config.enabled()||!attack.type.enabled(config))return;
         if(config.trackerEnabled()&&attack.target instanceof Player player)recordTrackerHit(player.getUUID(),player.getName().getString(),amount,config.trackerSeconds()*20,config.trackerHudSeconds()*20,config.trackerHudAlwaysVisible(),!player.isAlive()||player.isDeadOrDying());
-        if(attack.smash&&attack.fallGeneration==fallGeneration&&HISTORY.entries().stream().noneMatch(e->e.value.sequence>attack.sequence)) {
-            Minecraft.getInstance().player.resetFallDistance();observeFall(Minecraft.getInstance());
-        }
+        resetConfirmedFall(attack);
         if(config.hitEnabled()&&allowDisplay(attack.sequence)) {
             ShieldDamageHud.healthHit(attack.target.getUUID());hit=DamageText.format(config.hitTemplate(),attack.blocks,amount);
             hitAmount=amount;hitCritical=attack.critical;displayTicks=config.hitSeconds()*20;
@@ -246,5 +269,5 @@ public final class DamageHud {
     static boolean visibleHitCritical(){return !ShieldDamageHud.hitVisible()&&displayTicks>0&&hitCritical;}
     static boolean showFall(double distance){return showFall(distance,1.5);}
     static boolean showFall(double distance,double threshold){return Double.isFinite(distance)&&Double.isFinite(threshold)&&distance>threshold;}
-    public static void extract(GuiGraphicsExtractor g,DeltaTracker delta){var mc=Minecraft.getInstance();var p=mc.player;if(p==null||mc.level==null||mc.gui.screen()!=null||mc.gui.hud.isHidden()||!p.isAlive()||p.isSpectator())return;var c=SylvyesPvPHud.DAMAGE_CONFIG.current();if(!c.enabled())return;double fallBlocks=p.fallDistance;if(c.fallEnabled()&&showFall(fallBlocks,c.fallThreshold()))HudRenderer.textColor(g,DamageText.format(c.fallTemplate(),fallBlocks,0),SylvyesPvPHud.HUD_CONFIG.current().fall(),c.fallColors().color(fallBlocks));if(c.hitEnabled()&&!visibleHit().isEmpty()){Component text=Component.literal(visibleHit());if(c.boldCriticalDamage()&&visibleHitCritical())text=text.copy().withStyle(ChatFormatting.BOLD);HudRenderer.textColor(g,text,SylvyesPvPHud.HUD_CONFIG.current().hit(),c.effectiveHitColors().color(visibleHitAmount()));}String total=CumulativeDamageTracker.visible(c.trackerTemplate());if(c.trackerEnabled()&&!total.isEmpty())HudRenderer.text(g,total,SylvyesPvPHud.HUD_CONFIG.current().damageTracker(),0,CumulativeDamageTracker.opacity());String shieldTotal=ShieldDamageHud.TRACKER.visible(c.shieldTrackerTemplate());if(c.shieldTrackerEnabled()&&!shieldTotal.isEmpty())HudRenderer.text(g,shieldTotal,SylvyesPvPHud.HUD_CONFIG.current().shieldTracker(),0,ShieldDamageHud.TRACKER.opacity());}
+    public static void extract(GuiGraphicsExtractor g,DeltaTracker delta){var mc=Minecraft.getInstance();var p=mc.player;if(p==null||mc.level==null||mc.gui.screen()!=null||mc.gui.hud.isHidden()||!p.isAlive()||p.isSpectator()){ShieldDebug.hidden(p==null||mc.level==null?"no world":mc.gui.screen()!=null?"menu open":mc.gui.hud.isHidden()?"F1 hidden":!p.isAlive()?"dead":"spectator");return;}var c=SylvyesPvPHud.DAMAGE_CONFIG.current();if(!c.enabled()){ShieldDebug.hidden("damage module disabled");return;}double fallBlocks=p.fallDistance;if(c.fallEnabled()&&showFall(fallBlocks,c.fallThreshold()))HudRenderer.textColor(g,DamageText.format(c.fallTemplate(),fallBlocks,0),SylvyesPvPHud.HUD_CONFIG.current().fall(),c.fallColors().color(fallBlocks));if(c.hitEnabled()&&!visibleHit().isEmpty()){Component text=Component.literal(visibleHit());if(c.boldCriticalDamage()&&visibleHitCritical())text=text.copy().withStyle(ChatFormatting.BOLD);HudRenderer.textColor(g,text,SylvyesPvPHud.HUD_CONFIG.current().hit(),c.effectiveHitColors().color(visibleHitAmount()));}String total=CumulativeDamageTracker.visible(c.trackerTemplate());if(c.trackerEnabled()&&!total.isEmpty())HudRenderer.text(g,total,SylvyesPvPHud.HUD_CONFIG.current().damageTracker(),0,CumulativeDamageTracker.opacity());String shieldTotal=ShieldDamageHud.TRACKER.visible(c.shieldTrackerTemplate());ShieldDebug.rendered(c.hitEnabled()&&ShieldDamageHud.hitVisible(),c.shieldTrackerEnabled()&&!shieldTotal.isEmpty());if(c.shieldTrackerEnabled()&&!shieldTotal.isEmpty())HudRenderer.text(g,shieldTotal,SylvyesPvPHud.HUD_CONFIG.current().shieldTracker(),0,ShieldDamageHud.TRACKER.opacity());}
 }

@@ -6,6 +6,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ShieldDamageTotalsTest {
     private final UUID first=UUID.randomUUID(),second=UUID.randomUUID();
+    @Test void estimatesBecomeMeasuredWithoutChangingDeadlines() {
+        var totals=new ShieldDamageTotals(0);
+        Object receipt=totals.record(first,"First",18,3,3,false,true);
+        assertEquals("~18.0 shield damage",totals.visible("{damage} shield damage"));
+        totals.tick();totals.adjust(first,receipt,-15,-1);
+        assertEquals("3.0 shield damage",totals.visible("{damage} shield damage"));
+        totals.record(first,"First",4,2,2,false,true);
+        assertEquals("~7.0",totals.visible("{damage}"));
+        totals.tick();totals.adjust(first,receipt,0,0);totals.tick();
+        assertEquals("",totals.visible("{damage}"));
+        totals.adjust(first,receipt,50,1);assertEquals("",totals.visible("{damage}"));
+    }
+    @Test void zeroCostPredictionIsVisibleAndQualityCorrectionsKeepNewerTarget() {
+        var totals=new ShieldDamageTotals(0);
+        Object receipt=totals.record(first,"First",0,20,20,false,true);
+        assertEquals("~0.0 shield damage",totals.visible("{damage} shield damage"));
+        totals.adjust(first,receipt,0,-1);assertEquals("0.0 shield damage",totals.visible("{damage} shield damage"));
+        totals.record(second,"Second",8,20,20,false,true);
+        totals.adjust(first,receipt,2,0);assertEquals("Second ~8.0",totals.visible("{player} {damage}"));
+    }
     @Test void measuredCorrectionDoesNotRefreshEitherTimer() {
         var totals=new ShieldDamageTotals(0);
         Object receipt=totals.record(first,"First",12,3,3,false);

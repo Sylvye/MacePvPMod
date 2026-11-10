@@ -38,6 +38,19 @@ class ProfileManagerTest {
         assertEquals(TrackerPlacement.RING,migrated.placement());assertEquals(20,migrated.nearFadeDistance());
     }
 
+    @Test void enabledShieldOutputsSurviveBaselineServerBindingAndReload() throws Exception {
+        var g=new com.google.gson.Gson();var json=g.toJsonTree(ProfileSettings.defaults()).getAsJsonObject();
+        var damage=json.getAsJsonObject("damage");damage.addProperty("shieldTrackerEnabled",true);damage.addProperty("hitShieldEnabled",true);
+        var enabled=g.fromJson(json,ProfileSettings.class).validated();
+        var active=new AtomicReference<ProfileSettings>();var path=directory.resolve("shield-profiles.json");
+        var manager=new ProfileManager(path,active::set);manager.load(enabled);
+        var pvp=manager.create("Shield PvP",true);manager.assignServer(pvp.id(),"shield.test");
+        manager.join("shield.test");assertTrue(active.get().damage().shieldTrackerEnabled());assertTrue(active.get().damage().hitShieldEnabled());
+        manager.disconnect();assertTrue(active.get().damage().shieldTrackerEnabled());assertTrue(active.get().damage().hitShieldEnabled());
+        var reload=new ProfileManager(path,active::set);reload.load(ProfileSettings.defaults());reload.join("shield.test");
+        assertTrue(active.get().damage().shieldTrackerEnabled());assertTrue(active.get().damage().hitShieldEnabled());
+    }
+
     @Test void matchingOverrideAutoAndDisconnectFollowSelectionRules() throws Exception {
         var active = new AtomicReference<ProfileSettings>();
         var manager = new ProfileManager(directory.resolve("profiles.json"), active::set);

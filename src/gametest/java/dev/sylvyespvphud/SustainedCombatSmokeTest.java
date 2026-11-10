@@ -37,7 +37,7 @@ public final class SustainedCombatSmokeTest implements FabricClientGameTest {
             configure(mc,calculated,true);fresh(target);mc.player.fallDistance=0;
             long start=CombatTiming.now();var deliveries=new ArrayList<Delivery>();int damage=0;long firstVisible=-1;
             long settling=CombatTiming.settling(CombatTiming.ping());
-            long wait=!calculated&&proof==Proof.SOUND?CombatTiming.retention(CombatTiming.ping()):settling;
+            long wait=0;
             for(int elapsed=0;elapsed<=4000+delay+2500;elapsed+=50) {
                 if(elapsed<4000&&elapsed%100==0) {
                     CombatTestClock.cooldown(mc,20+10*(elapsed/100%3));
@@ -78,7 +78,8 @@ public final class SustainedCombatSmokeTest implements FabricClientGameTest {
             CombatTestClock.cooldown(mc,30);double raw=MaceDamageCalculator.atAttack(mc.player,target);
             DamageHud.attacked(target);clock.advance(1100);
             int cost=(int)Math.floor(raw)+1;equip(mc,target,cost);clock.settle(mc);
-            near(cost,ShieldDamageHud.TRACKER.total(target.getUUID()),"Expired observation cannot absorb a newer shield measurement");
+            if(!calculated)near(cost,ShieldDamageHud.TRACKER.total(target.getUUID()),"Coalesced late observation preserves exact measured aggregate");
+            else check(ShieldDamageHud.TRACKER.total(target.getUUID())>=cost,"Expired estimate survives alongside newer prediction");
         }
         configure(mc,true,true);fresh(target);mc.player.fallDistance=0;
         target.getOffhandItem().setDamageValue(target.getOffhandItem().getMaxDamage()-2);

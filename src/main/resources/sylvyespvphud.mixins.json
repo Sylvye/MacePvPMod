@@ -4,10 +4,10 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "DamageEventMixin",
-    "SpearJabMixin",
     "AttributeSwapMouseMixin",
     "AttributeSwapInventoryMixin",
-    "LocatorBarMixin"
+    "LocatorBarMixin",
+    "AttackPacketMixin"
   ],
   "injectors": {
     "defaultRequire": 1

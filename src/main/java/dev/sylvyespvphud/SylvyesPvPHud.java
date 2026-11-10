@@ -49,6 +49,11 @@ public final class SylvyesPvPHud implements ClientModInitializer {
         TRACKER_CONFIG.load();
         PROFILES.load(ProfileSettings.current());
         ReachOutlines.register();
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("shielddebug").executes(context->{
+            var player=Minecraft.getInstance().player;
+            if(player!=null)player.sendSystemMessage(net.minecraft.network.chat.Component.literal(ShieldDebug.status()));
+            return 1;
+        })));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("resetdamagetracker").executes(context->{
             DamageHud.resetTracker();
             var player=Minecraft.getInstance().player;
@@ -80,7 +85,6 @@ public final class SylvyesPvPHud implements ClientModInitializer {
         net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, world, hand, entity, hit) -> {
             if (world.isClientSide() && player == net.minecraft.client.Minecraft.getInstance().player) {
                 AttributeSwaps.successfulHit();
-                DamageHud.attacked(entity);
             }
             return net.minecraft.world.InteractionResult.PASS;
         });

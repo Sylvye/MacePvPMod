@@ -58,7 +58,7 @@ public final class ShieldDurabilitySmokeTest implements FabricClientGameTest {
                 var enchanted=shield(1);enchanted.enchant(mc.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getOrThrow(Enchantments.UNBREAKING),3);
                 target.setItemSlot(EquipmentSlot.OFFHAND,enchanted);
                 attack(mc,target);sound(mc,target);clock.settle(mc);
-                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Reported sound waits for measurement");
+                check(ShieldDamageHud.TRACKER.total(target.getUUID())>0&&ShieldDamageHud.TRACKER.estimated(),"Reported sound keeps immediate marked estimate");
                 equipment(mc,target,3);clock.settle(mc);
                 near(3,ShieldDamageHud.TRACKER.total(target.getUUID()),"Actual Unbreaking wear is not divided twice");
                 near(3,DamageHud.visibleHitAmount(),"Reported hit displays measured wear");
@@ -67,12 +67,13 @@ public final class ShieldDurabilitySmokeTest implements FabricClientGameTest {
                 near(8,ShieldDamageHud.TRACKER.total(target.getUUID()),"Equipment before sound counts once");
                 attack(mc,target);sound(mc,target);attack(mc,target);sound(mc,target);equipment(mc,target,11);clock.settle(mc);
                 near(11,ShieldDamageHud.TRACKER.total(target.getUUID()),"Coalesced reported wear counts once");
-                equipment(mc,target,12);clock.settle(mc);near(11,ShieldDamageHud.TRACKER.total(target.getUUID()),"Unmatched wear adds nothing");
+                equipment(mc,target,12);clock.settle(mc);near(12,ShieldDamageHud.TRACKER.total(target.getUUID()),"Split coalesced measurement adjusts aggregate once");
 
-                reported(mc,target);attack(mc,target);sound(mc,target);
+                reported(mc,target);
                 double fallback=ShieldDamageCalculator.potential(target,mc.player.getMainHandItem().getDamageSource(mc.player)).getFirst().confirmed()
                         .durability(MaceDamageCalculator.atAttack(mc.player,target),false);
-                clock.advance(1999);DamageHud.tick(mc);near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Reported waits full retention window");
+                attack(mc,target);sound(mc,target);
+                clock.advance(1999);DamageHud.tick(mc);near(fallback,ShieldDamageHud.TRACKER.total(target.getUUID()),"Reported prediction never waits for retention");
                 clock.advance(1);DamageHud.tick(mc);near(fallback,ShieldDamageHud.TRACKER.total(target.getUUID()),"Missing wear falls back after confirmation window");
                 for(int i=0;i<5;i++)clock.tick(mc);equipment(mc,target,2);
                 near(2,ShieldDamageHud.TRACKER.total(target.getUUID()),"Late measurement replaces fallback");near(2,DamageHud.visibleHitAmount(),"Late correction adjusts existing display");
@@ -82,11 +83,11 @@ public final class ShieldDurabilitySmokeTest implements FabricClientGameTest {
                 near(2,ShieldDamageHud.TRACKER.total(target.getUUID()),"Health display reset preserves tracker correction");check(!ShieldDamageHud.hitVisible(),"Correction cannot revive dismissed streak");
 
                 reported(mc,target);target.getOffhandItem().setDamageValue(10);attack(mc,target);sound(mc,target);equipment(mc,target,5);clock.advance(2500);DamageHud.tick(mc);
-                near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Repair cancels stale fallback");
+                check(ShieldDamageHud.TRACKER.total(target.getUUID())>0,"Uncertain repair observation must preserve visible prediction");
                 reported(mc,target);attack(mc,target);sound(mc,target);
                 var replacement=shield(1);replacement.set(DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Replacement"));
                 mc.getConnection().handleSetEquipment(new ClientboundSetEquipmentPacket(target.getId(),List.of(com.mojang.datafixers.util.Pair.of(EquipmentSlot.OFFHAND,replacement))));
-                clock.advance(2500);DamageHud.tick(mc);near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Shield swap cancels stale fallback");
+                clock.advance(2500);DamageHud.tick(mc);check(ShieldDamageHud.TRACKER.total(target.getUUID())>0,"Cosmetic name changes never cancel prediction");
 
                 for(boolean removalFirst:new boolean[]{false,true}) {
                     reported(mc,target);target.getOffhandItem().setDamageValue(target.getOffhandItem().getMaxDamage()-2);attack(mc,target);sound(mc,target);
@@ -137,7 +138,7 @@ public final class ShieldDurabilitySmokeTest implements FabricClientGameTest {
                 var target=(RemotePlayer)mc.level.getEntity(serverTarget.get().getId());rawDamage.set(MaceDamageCalculator.atAttack(mc.player,target));check(ShieldDamageCalculator.capture(target,mc.player.getMainHandItem().getDamageSource(mc.player)).durability(rawDamage.get(),false)>0,"Real target client snapshot must block");DamageHud.attacked(target);
             });
             world.getServer().runOnServer(server->{var attacker=server.getPlayerList().getPlayers().getFirst();attacker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.MACE));serverTarget.get().hurtServer(server.overworld(),attacker.getMainHandItem().getDamageSource(attacker),rawDamage.get().floatValue());check(serverTarget.get().getOffhandItem().getDamageValue()>0,"Vanilla server must damage shield");serverTarget.get().getOffhandItem().setDamageValue(2);});
-            context.waitFor(mc->ShieldDamageHud.TRACKER.total(serverTarget.get().getUUID())>0);
+            context.waitFor(mc->ShieldDamageHud.TRACKER.total(serverTarget.get().getUUID())==2&&!ShieldDamageHud.TRACKER.estimated());
             context.runOnClient(mc->{check(ShieldDamageHud.hitVisible(),"Actual vanilla block did not update hit display");near(2,ShieldDamageHud.TRACKER.total(serverTarget.get().getUUID()),"Real server durability adjustment must override attack estimate");});
             // Confirm a rapid silent block using the durability update alone.
             double previous=context.computeOnClient(mc->ShieldDamageHud.TRACKER.total(serverTarget.get().getUUID()));
