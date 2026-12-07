@@ -10,19 +10,42 @@ import net.minecraft.network.chat.Component;
 
 /** Complete settings workspace; module pages edit one shared draft directly. */
 public final class SettingsScreen extends Screen {
-    private static final String[] PAGES={"Overview","Pitch Bar","Damage","Attribute Swaps","Survival","Reach Outlines","Vectors","Player Tracker","HUD Studio"};
+    private static final String[] PAGES={"Overview","Pitch Bar","Damage","Attribute Swaps","Survival","Reach Outlines","Vectors","Player Tracker","HUD Studio","Player Outlines"};
     private static final String[] HUD={"Pitch bar","Fall distance","Hit damage","Retotem","Healing","Attribute swap","Velocity","Damage total","Repot warning","Shield total"};
     private final Screen parent;private SettingsSession draft;private final boolean[] expanded=new boolean[28];private int page,tab,hudElement,sidebar,contentX,contentW;private String error="";private Button apply;
     public SettingsScreen(Screen parent){this(parent,0);}
     SettingsScreen(Screen parent,int page){super(Component.translatable("sylvyespvphud.settings.title"));this.parent=parent;this.page=page;draft=new SettingsSession();}
 
     protected void init(){sidebar=Math.min(168,Math.max(118,width/3));contentX=sidebar+14;contentW=Math.max(170,width-contentX-14);buildSidebar();var rows=LinearLayout.vertical().spacing(6);
-        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case 7->tracker(rows);case 8->hud(rows);}
+        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case 7->tracker(rows);case 8->hud(rows);case 9->playerOutlines(rows);}
         var scroll=new ScrollableLayout(minecraft,rows,Math.max(42,height-94));scroll.setMinWidth(contentW);scroll.arrangeElements();scroll.setX(contentX);scroll.setY(44);scroll.visitWidgets(this::addRenderableWidget);
         int w=84,x=width-14;apply=addRenderableWidget(Button.builder(Component.translatable("sylvyespvphud.settings.apply"),b->apply()).bounds(x-w*2-6,height-27,w,20).build());apply.active=draft.dirty()&&draft.validation().isEmpty();addRenderableWidget(Button.builder(Component.translatable("sylvyespvphud.settings.cancel"),b->closeRequested()).bounds(x-w,height-27,w,20).build());}
 
-    private void buildSidebar(){int y=40;for(int i=0;i<PAGES.length;i++){int n=i;int toggle=i>0&&i<8?38:0;addRenderableWidget(Button.builder(Component.literal((page==i?"› ":"")+PAGES[i]),b->{page=n;tab=0;rebuildWidgets();}).bounds(8,y,sidebar-20-toggle,20).build());if(toggle>0)addRenderableWidget(Button.builder(Component.literal(draft.enabled(i)?"✓":"—"),b->{draft.toggle(n);rebuildWidgets();}).bounds(sidebar-48,y,36,20).build());y+=21;}}
-    private void overview(LinearLayout r){title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");card(r,"ACTIVE PROFILE");row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());card(r,"MODULE STATUS");for(int i=1;i<8;i++){int n=i;row(r,PAGES[i],draft.enabled(i)?"Enabled":"Disabled",button(draft.enabled(i)?"On":"Off",54,b->{draft.toggle(n);rebuildWidgets();}),true);}card(r,"WORKSPACE");note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));}
+    private void buildSidebar(){
+        var rows=LinearLayout.vertical().spacing(1);
+        for(int i=0;i<PAGES.length;i++){
+            int n=i;boolean module=i>0&&i!=8;var line=LinearLayout.horizontal().spacing(2);
+            line.addChild(button((page==i?"› ":"")+PAGES[i],sidebar-20-(module?38:0),b->{page=n;tab=0;rebuildWidgets();}));
+            if(module)line.addChild(button(draft.enabled(i)?"✓":"—",36,b->{draft.toggle(n);rebuildWidgets();}));
+            rows.addChild(line);
+        }
+        var scroll=new ScrollableLayout(minecraft,rows,Math.max(42,height-78));scroll.setMinWidth(sidebar-16);
+        scroll.arrangeElements();scroll.setX(8);scroll.setY(40);scroll.visitWidgets(this::addRenderableWidget);
+    }
+    private void overview(LinearLayout r){title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");card(r,"ACTIVE PROFILE");row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());card(r,"MODULE STATUS");for(int i=1;i<PAGES.length;i++){if(i==8)continue;int n=i;row(r,PAGES[i],draft.enabled(i)?"Enabled":"Disabled",button(draft.enabled(i)?"On":"Off",54,b->{draft.toggle(n);rebuildWidgets();}),true);}card(r,"WORKSPACE");note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));}
+
+    private void playerOutlines(LinearLayout r){
+        var c=draft.playerOutlines;
+        title(r,"Player Outlines","Highlight teammates without changing combat behavior.");
+        toggle(r,"Enabled","Highlight players in the global whitelist.",c.enabled(),v->draft.playerOutlines("enabled",v),true);
+        choice(r,"Mode",c.mode().label(),()->draft.playerOutlines("mode",c.mode().next()),c.enabled());
+        color(r,"Highlight color",c.color(),v->draft.playerOutlines("color",v),c.enabled());
+        slider(r,"Intensity","Shader tint strength.",c.intensity()*100,0,100,1,v->draft.playerOutlines("intensity",v/100),c.enabled()&&c.mode()==PlayerOutlineConfig.Mode.SHADER);
+        note(r,"Vanilla Glow preserves existing glowing effects. Shader tints visible skin and armor.");
+        action(r,"Manage whitelist",()->minecraft.gui.setScreen(new PlayerOutlineWhitelistScreen(this)));
+        note(r,"Whitelist changes save immediately, apply to every profile, and are kept when resetting settings.");
+        reset(r);
+    }
 
     private void pitch(LinearLayout r){title(r,"Elytra Pitch Bar","Keep the common flight guide controls visible; technical tuning is grouped below.");card(r,"GENERAL");toggle(r,"Enabled","Show the pitch guide while gliding.",draft.pitch.enabled(),v->draft.pitch("enabled",v),true);toggle(r,"Third-person view","Also show the guide outside first person.",draft.pitch.thirdPerson(),v->draft.pitch("thirdPerson",v),draft.pitch.enabled());card(r,"FLIGHT GUIDE");slider(r,"Target pitch","The approach angle the center line represents.",draft.pitch.targetPitch(),-90,90,.5,v->draft.pitch("targetPitch",v),draft.pitch.enabled());slider(r,"Response","Pixels moved for each degree away from target.",draft.pitch.sensitivity(),.1,10,.1,v->draft.pitch("sensitivity",v),draft.pitch.enabled());slider(r,"Maximum travel","Limits vertical movement on screen.",draft.pitch.maxDisplacement(),0,200,1,v->draft.pitch("maxDisplacement",(int)v),draft.pitch.enabled());advanced(r,()->{slider(r,"Bar width","Exact width is normally edited in HUD Studio.",draft.pitch.width(),10,400,1,v->{draft.pitch("width",(int)v);hudCopyPitch();},true);slider(r,"Thickness","Bar thickness in GUI pixels.",draft.pitch.thickness(),1,8,1,v->{draft.pitch("thickness",(int)v);hudCopyPitch();},true);});appearance(r,0);reset(r);}
 

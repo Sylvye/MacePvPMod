@@ -7,7 +7,12 @@
     "AttributeSwapMouseMixin",
     "AttributeSwapInventoryMixin",
     "LocatorBarMixin",
-    "AttackPacketMixin"
+    "AttackPacketMixin",
+    "PlayerOutlineStateMixin",
+    "PlayerOutlineGlowMixin",
+    "PlayerOutlineExtractMixin",
+    "PlayerOutlineModelMixin",
+    "PlayerOutlineArmorMixin"
   ],
   "injectors": {
     "defaultRequire": 1

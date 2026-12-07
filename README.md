@@ -1,31 +1,24 @@
 # SylvyesPvPHud
 
-SylvyesPvPHud is a client-only Fabric HUD and quality-of-life mod for Minecraft **26.2**, designed for mace PvP, elytra combat, and survival awareness. It provides configurable visual and audio feedback without changing gameplay mechanics, flight, server-side damage, targeting, or network packets.
+SylvyesPvPHud is a client-only Fabric HUD and quality-of-life mod for Minecraft **26.2**, designed for modern PvP (mace, spear, cart, etc.) and survival awareness. It provides configurable visual and audio feedback without touching gameplay mechanics or any network packets.
 
 The mod includes six modules plus the shared HUD Studio workspace:
 
 - **Elytra Pitch Bar** — a configurable on-screen pitch reference for repeatable elytra approaches and mace dives.
-- **Damage Counter** — displays accumulated fall distance, confirmed health damage, and confirmed shield blocks, with Reported and Calculated modes.
-- **Attribute Swaps** — gives visual and sound feedback when a hotbar selection changes the player’s active attack attributes.
+- **Damage Counter** — displays accumulated fall distance, mace smash damage, and shield drain, with Reported and Calculated modes.
+- **Attribute Swaps** — gives visual and audible feedback when the client registers an attribute swap.
 - **Survival instincts** — warns when a totem should be moved to the offhand and displays configurable low-health and low-saturation alerts, including optional audio cues.
-- **Reach Outlines** — highlights reachable placement faces in wireframe or tint mode, with independent liquid source outlines, water/lava filters, and a nearest-source count limit. Color, opacity, width, and hard-to-reach face behavior are configurable for each.
-- **Vectors** — shows a motion-direction reticle and a configurable velocity readout.
+- **Reach Outlines** — highlights reachable placement faces in wireframe or tint mode, with independent liquid source outlines. Color, opacity, width, and hard-to-reach face behavior are configurable for each.
+- **Vectors** — shows a motion-direction reticle and a configurable velocity readout. Useful for movement in elytra or for dealing maximum damage with a spear.
 
 **HUD Studio** is the shared editor for overlay placement, size, colors, and previews.
 
 Created by **Sylvye**. Source code: [github.com/Sylvye/SylvyesPvPHud](https://github.com/Sylvye/SylvyesPvPHud).
 
-## Install
-
-1. Install Minecraft 26.2 with Fabric Loader 0.19.3 or newer and Java 25.
-2. Put `sylvyespvphud-1.2.16-shield-registration.1.jar` and **Fabric API 0.158.0+26.2** in your instance's `mods` folder.
-3. Optionally install **Mod Menu 20.0.1** for the configuration button.
-
-The mod is client-only
-
 ## Settings
 
 Open **Mods → SylvyesPvPHud → Configure**, or assign **Open SylvyesPvPHud settings** under **Options → Controls → Key Binds → SylvyesPvPHud**. The shortcut starts unbound.
+Compatibility with **ModMenu** is also present.
 
 Select a module from the directory. Each module has its own settings page and configuration file; HUD Studio edits the shared overlay styles.
 
@@ -38,6 +31,14 @@ Profiles may own exact multiplayer server addresses. Hostnames are case-insensit
 **Share** opens an offline export screen. **Copy shortest** uses a compact binary delta and a dense Unicode `SPH2:` string designed to fit a standard 2,000-character Discord message; **Copy ASCII** provides a URL-safe Base64 `SPH2A:` fallback. Very large profiles can be copied as numbered Discord chunks and reassembled by importing all chunk lines together. **Import clipboard** accepts both new formats, chunk sets, and legacy `SPH1:` strings, validates the complete payload, and creates a new inactive profile. Shared data excludes server addresses and internal IDs; name collisions receive a numeric suffix.
 
 `config/sylvyespvphud-profiles.json` is the canonical, atomically replaced profile catalog. On first launch with profiles, the existing eight `sylvyespvphud*.json` files are combined into `Default` and retained as recovery copies. Invalid catalogs are backed up as `sylvyespvphud-profiles-invalid-*.json` before recovery.
+
+### Player Outlines
+
+Highlight selected teammates using **Vanilla Glow** or **Shader**. Vanilla Glow uses the selected outline color through walls; an existing vanilla glowing effect keeps its own color. Shader tints visible player skin and worn armor, with intensity from 0–100%; held items retain their colors. Defaults are enabled, green (`#55FF55`), Vanilla Glow, and 50% Shader intensity. This is visual assistance and does not block attacks.
+
+Use `/playeroutline add <username>`, `/playeroutline remove <username>`, or `/playeroutline list`, or open **Player Outlines → Manage whitelist** in settings. Lookup works from the main menu and in singleplayer as well as multiplayer: the client asynchronously verifies the Java username with Mojang and saves its UUID. Unknown accounts and failed lookups are not added. Internet access is required for additions. Matching uses official account UUIDs; servers substituting UUIDs are not matched by name.
+
+The whitelist saves immediately to `config/sylvyespvphud-player-outlines-whitelist.json` and is shared by all profiles. Switching, resetting, importing, and sharing profiles preserves it. Appearance changes follow the normal settings Apply/Cancel workflow and can be toggled using `/hudprofile player-outlines on|off`. Stored names refresh when a whitelisted UUID appears in the player list.
 
 ### HUD Studio
 
@@ -146,6 +147,7 @@ Requires JDK 25; Gradle is provided by the wrapper.
 ./gradlew runClientGameTest
 ./gradlew runClientGameTest -PwithoutModMenu
 ./gradlew runClientGameTest -PwithoutModMenu -PreachOutlineTests
+./gradlew runClientGameTest -PwithoutModMenu -PplayerOutlineTests
 ./gradlew runClientGameTest -PwithoutModMenu -PcombatTests
 ./gradlew runClientGameTest -PwithoutModMenu -PshieldRegistrationTests
 ./gradlew runPaperShieldIntegration

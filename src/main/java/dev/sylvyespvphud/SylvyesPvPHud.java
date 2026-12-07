@@ -50,6 +50,7 @@ public final class SylvyesPvPHud implements ClientModInitializer {
         TRACKER_CONFIG.load();
         PROFILES.load(ProfileSettings.current());
         ReachOutlines.register();
+        PlayerOutlines.register();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("shielddebug")
                 .executes(context->{shieldMessage(ShieldDebug.status());return 1;})
                 .then(literal("dev")

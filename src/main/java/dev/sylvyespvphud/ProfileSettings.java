@@ -3,7 +3,16 @@ package dev.sylvyespvphud;
 /** Complete, shareable settings payload owned by one profile. */
 public record ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeSwapConfig attributeSwaps,
                               SurvivalConfig survival, HudConfig hud, ReachOutlineConfig reachOutlines,
-                              VectorsConfig vectors, TrackerConfig playerTracker) {
+                              VectorsConfig vectors, TrackerConfig playerTracker, PlayerOutlineConfig playerOutlines) {
+    public ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeSwapConfig attributeSwaps,
+                           SurvivalConfig survival, HudConfig hud, ReachOutlineConfig reachOutlines,
+                           VectorsConfig vectors, TrackerConfig playerTracker) {
+        this(pitch, damage, attributeSwaps, survival, hud, reachOutlines, vectors, playerTracker, PlayerOutlineConfig.defaults());
+    }
+
+    public ProfileSettings withPlayerOutlines(PlayerOutlineConfig value) {
+        return new ProfileSettings(pitch, damage, attributeSwaps, survival, hud, reachOutlines, vectors, playerTracker, value);
+    }
     public static ProfileSettings defaults() {
         return new ProfileSettings(PitchConfig.defaults(), DamageConfig.defaults(), AttributeSwapConfig.defaults(),
                 SurvivalConfig.defaults(), HudConfig.defaults(), ReachOutlineConfig.defaults(),
@@ -14,7 +23,7 @@ public record ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeS
         return new ProfileSettings(SylvyesPvPHud.CONFIG.current(), SylvyesPvPHud.DAMAGE_CONFIG.current(),
                 SylvyesPvPHud.ATTRIBUTE_SWAP_CONFIG.current(), SylvyesPvPHud.SURVIVAL_CONFIG.current(),
                 SylvyesPvPHud.HUD_CONFIG.current(), SylvyesPvPHud.REACH_OUTLINE_CONFIG.current(),
-                SylvyesPvPHud.VECTORS_CONFIG.current(), SylvyesPvPHud.TRACKER_CONFIG.current());
+                SylvyesPvPHud.VECTORS_CONFIG.current(), SylvyesPvPHud.TRACKER_CONFIG.current(), PlayerOutlines.config());
     }
 
     public ProfileSettings validated() {
@@ -23,7 +32,7 @@ public record ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeS
             throw new IllegalArgumentException("A profile is missing settings.");
         return new ProfileSettings(pitch.validated(), damage.validated(), attributeSwaps.validated(),
                 survival.validated(), hud.validated(), reachOutlines.validated(), vectors.validated(),
-                playerTracker.validated());
+                playerTracker.validated(), (playerOutlines == null ? PlayerOutlineConfig.defaults() : playerOutlines).validated());
     }
 
     void activate() {
@@ -37,5 +46,6 @@ public record ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeS
         SylvyesPvPHud.REACH_OUTLINE_CONFIG.activate(valid.reachOutlines());
         SylvyesPvPHud.VECTORS_CONFIG.activate(valid.vectors());
         SylvyesPvPHud.TRACKER_CONFIG.activate(valid.playerTracker());
+        PlayerOutlines.activate(valid.playerOutlines());
     }
 }
