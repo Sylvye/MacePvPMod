@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3;
 final class CombatAttempt {
     final LivingEntity target;
     final ItemStack weapon;
+    final net.minecraft.core.Holder<net.minecraft.world.damagesource.DamageType> sourceType;
     final Vec3 attackerPosition;
     final DamageWeapon type;
     final Object token;
@@ -17,11 +18,12 @@ final class CombatAttempt {
     final int protection;
     final boolean calculated, useGear, critical, smash;
     final List<ShieldDamageCalculator.Snapshot> shields;
+    private final java.util.EnumMap<net.minecraft.world.entity.EquipmentSlot,net.minecraft.world.entity.EquipmentSlot> shieldSlots=new java.util.EnumMap<>(net.minecraft.world.entity.EquipmentSlot.class);
     private static long nextSequence;
     final long sequence=++nextSequence;
     final long fallGeneration=DamageHud.fallGeneration;
     final long created, retention, settling;
-    boolean contact, healthApplied, healthObserved, totem, contaminated;
+    boolean contact, healthApplied, totem, contaminated;
     AttackHistory.Entry<CombatAttempt> entry;
     private record Position(long time,Vec3 point) {}
     private final List<Position> positions=new ArrayList<>();
@@ -29,6 +31,7 @@ final class CombatAttempt {
     CombatAttempt(LivingEntity target,ItemStack weapon,double raw,double blocks,boolean critical,boolean smash,
                   List<ShieldDamageCalculator.Snapshot> shields,Object token,boolean contact) {
         attackerPosition=net.minecraft.client.Minecraft.getInstance().player.position();
+        sourceType=weapon.getDamageSource(net.minecraft.client.Minecraft.getInstance().player).typeHolder();
         this.target=target;this.weapon=weapon.copy();this.raw=raw;this.blocks=blocks;this.critical=critical;this.smash=smash;
         this.shields=List.copyOf(shields);this.token=token;this.contact=contact;type=DamageWeapon.of(weapon);before=target.getHealth();
         var config=SylvyesPvPHud.DAMAGE_CONFIG.current();calculated=config.calculatedDamage();useGear=calculated&&config.useEnemyGear();
@@ -56,5 +59,10 @@ final class CombatAttempt {
         positions.add(new Position(now,point));
     }
     boolean near(Vec3 position) {return positions.stream().anyMatch(p->p.point().distanceToSqr(position)<=.25);}
-    boolean shieldWeapon(){return type!=DamageWeapon.OTHER;}
+    net.minecraft.world.entity.EquipmentSlot currentShieldSlot(net.minecraft.world.entity.EquipmentSlot captured){return shieldSlots.getOrDefault(captured,captured);}
+    void swapShieldHands(){for(var s:shields){var current=currentShieldSlot(s.slot());shieldSlots.put(s.slot(),current==net.minecraft.world.entity.EquipmentSlot.MAINHAND?net.minecraft.world.entity.EquipmentSlot.OFFHAND:net.minecraft.world.entity.EquipmentSlot.MAINHAND);}}
+    boolean accepts(net.minecraft.world.damagesource.DamageSource source){
+        return sourceType.equals(source.typeHolder())||type==DamageWeapon.MACE&&(source.is(net.minecraft.world.damagesource.DamageTypes.MACE_SMASH)||source.is(net.minecraft.world.damagesource.DamageTypes.PLAYER_ATTACK))
+                ||type==DamageWeapon.SPEAR&&source.is(net.minecraft.world.damagesource.DamageTypes.SPEAR);
+    }
 }

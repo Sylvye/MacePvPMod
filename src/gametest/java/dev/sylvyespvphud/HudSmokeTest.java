@@ -60,14 +60,14 @@ public final class HudSmokeTest implements FabricClientGameTest {
                 zombie.setHealth(12);
                 clock.tick(mc);
                 check(DamageHud.visibleHit().isEmpty(), "Unconfirmed health loss must not display");
-                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.damageSources().playerAttack(p)));
+                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.getMainHandItem().getDamageSource(p)));
                 clock.settle(mc);
                 clock.tick(mc);
                 check(DamageHud.visibleHit().equals("8.0 damage"), "Confirmed health delta must display");
                 for (int tick = 0; tick < 60; tick++) clock.tick(mc);
                 check(DamageHud.visibleHit().isEmpty(), "Hit display should expire");
                 DamageHud.attacked(zombie);
-                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.damageSources().playerAttack(p)));
+                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.getMainHandItem().getDamageSource(p)));
                 clock.settle(mc);
                 for (int tick = 0; tick < 20; tick++) clock.tick(mc);
                 check(!DamageHud.visibleHit().isEmpty() && !DamageHud.visibleHit().equals("Damage unavailable"),
@@ -75,7 +75,7 @@ public final class HudSmokeTest implements FabricClientGameTest {
                 for (int tick = 0; tick < 60; tick++) clock.tick(mc);
                 p.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
                 DamageHud.attacked(zombie); zombie.setHealth(10);
-                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.damageSources().playerAttack(p)));
+                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.getMainHandItem().getDamageSource(p)));
                 clock.settle(mc);
                 clock.tick(mc);
                 check(DamageHud.visibleHit().isEmpty(), "Non-mace attacks must not display");
@@ -116,12 +116,12 @@ public final class HudSmokeTest implements FabricClientGameTest {
                 DamageHud.attacked(zombie);
                 clock.tick(mc);
                 check(DamageHud.visibleHit().isEmpty(), "Calculated attacks must still be confirmed");
-                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.damageSources().playerAttack(p)));
+                mc.getConnection().handleDamageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie, p.getMainHandItem().getDamageSource(p)));
                 clock.settle(mc);
                 check(p.fallDistance == 0, "A confirmed mace smash must reset client fall distance");
                 p.setItemSlot(EquipmentSlot.MAINHAND, plain);
                 clock.tick(mc);
-                check(DamageHud.visibleHit().equals(String.format(java.util.Locale.ROOT, "%.1f damage / 8.0 blocks", expected)),
+                check(DamageHud.visibleHit().equals(String.format(java.util.Locale.ROOT, "~%.1f damage / 8.0 blocks", expected)),
                         "Calculated damage must use attack-time fall/enchantment snapshot without health loss");
                 check(!DamageHud.visibleHitCritical(),"A falling sprint attack must not be marked critical");
                 for(int tick=0;tick<60;tick++)clock.tick(mc);
@@ -133,7 +133,7 @@ public final class HudSmokeTest implements FabricClientGameTest {
                 double jabDamage=MaceDamageCalculator.effectiveAttackDamage(p)
                         +MaceDamageCalculator.enchantmentBonus(p.getMainHandItem(),zombie);
                 DamageHud.spearJab(piercing);
-                DamageHud.damageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie,p.damageSources().playerAttack(p)));
+                DamageHud.damageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie,p.getMainHandItem().getDamageSource(p)));
                 DamageHud.spearJab(piercing);
                 clock.settle(mc);
                 check(!DamageHud.visibleHit().isEmpty(),"A newer prediction must not replace a confirmed spear hit");
@@ -144,7 +144,7 @@ public final class HudSmokeTest implements FabricClientGameTest {
                 AttributeSwaps.endTick();p.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.MACE));
                 CombatTestClock.charge(mc);p.setSprinting(false);p.setOnGround(false);p.fallDistance=1;
                 DamageHud.attacked(zombie);
-                DamageHud.damageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie,p.damageSources().playerAttack(p)));
+                DamageHud.damageEvent(new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(zombie,p.getMainHandItem().getDamageSource(p)));
                 clock.settle(mc);
                 check(DamageHud.visibleHitCritical(),"A confirmed full-cooldown vanilla critical hit must be marked critical: hit="+DamageHud.visibleHit()+", pending="+DamageHud.HISTORY.entries().stream().map(e->e.value.type+":"+e.value.critical+":"+e.value.raw).toList());
                 p.setSprinting(false);

@@ -35,6 +35,7 @@ public final class SylvyesPvPHud implements ClientModInitializer {
     public static final VectorsConfigStore VECTORS_CONFIG = new VectorsConfigStore(FabricLoader.getInstance().getConfigDir().resolve("sylvyespvphud-vectors.json"));
     public static final TrackerConfigStore TRACKER_CONFIG = new TrackerConfigStore(FabricLoader.getInstance().getConfigDir().resolve("sylvyespvphud-player-tracker.json"));
     public static final ProfileManager PROFILES = new ProfileManager(FabricLoader.getInstance().getConfigDir().resolve("sylvyespvphud-profiles.json"));
+    private static void shieldMessage(String message){var player=Minecraft.getInstance().player;if(player!=null)player.sendSystemMessage(net.minecraft.network.chat.Component.literal(message));}
     @Override public void onInitializeClient() {
         migrateLegacyConfigs();
         CONFIG.load();
@@ -49,11 +50,15 @@ public final class SylvyesPvPHud implements ClientModInitializer {
         TRACKER_CONFIG.load();
         PROFILES.load(ProfileSettings.current());
         ReachOutlines.register();
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("shielddebug").executes(context->{
-            var player=Minecraft.getInstance().player;
-            if(player!=null)player.sendSystemMessage(net.minecraft.network.chat.Component.literal(ShieldDebug.status()));
-            return 1;
-        })));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("shielddebug")
+                .executes(context->{shieldMessage(ShieldDebug.status());return 1;})
+                .then(literal("dev")
+                        .then(literal("on").executes(context->{ShieldDebug.developer(true);shieldMessage("Shield developer feedback on. Unconfirmed attempts do not change totals.");return 1;}))
+                        .then(literal("off").executes(context->{ShieldDebug.developer(false);shieldMessage("Shield developer feedback off.");return 1;})))
+                .then(literal("dump").executes(context->{
+                    try{shieldMessage("Shield diagnostics saved: "+ShieldDebug.dump());return 1;}
+                    catch(java.io.IOException error){shieldMessage("Could not save shield diagnostics: "+error.getMessage());return 0;}
+                }))));
         ClientCommandRegistrationCallback.EVENT.register((dispatcher,access)->dispatcher.register(literal("resetdamagetracker").executes(context->{
             DamageHud.resetTracker();
             var player=Minecraft.getInstance().player;

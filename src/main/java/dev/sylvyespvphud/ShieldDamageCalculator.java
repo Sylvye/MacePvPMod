@@ -22,6 +22,7 @@ final class ShieldDamageCalculator {
             return new Snapshot(blocking,source,active && remaining(10)<10 ? angle : 0,shield,player,slot,true);
         }
 
+        Snapshot inSlot(net.minecraft.world.entity.EquipmentSlot slot){return new Snapshot(blocking,source,angle,shield,player,slot,active);}
         Snapshot frontal(){return new Snapshot(blocking,source,0,shield,player,slot,true);}
         double blockingAngle(){return blocking.damageReductions().stream().mapToDouble(BlocksAttacks.DamageReduction::horizontalBlockingAngle).max().orElse(90);}
         double durability(double damage, boolean useGear) {

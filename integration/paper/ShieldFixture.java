@@ -2,94 +2,78 @@ package fixture;
 
 import java.nio.file.*;
 import java.util.*;
-import com.mojang.authlib.GameProfile;
 import org.bukkit.Bukkit;
-import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.network.Connection;
-import net.minecraft.network.protocol.PacketFlow;
-import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
-import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.CommonListenerCookie;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.*;
 import net.minecraft.world.item.component.BlocksAttacks;
 import net.minecraft.world.level.GameType;
 
-/** Disposable loopback opponent. Ground truth is written to disk, never sent to the HUD. */
-public final class ShieldFixture extends JavaPlugin {
+/** Ground truth for two ordinary connected clients. Never sends private outcome data. */
+public final class ShieldFixture extends JavaPlugin implements Listener {
     ServerPlayer target,attacker;
-    int contacts,blocks,healthHits,wear,ticks;
+    int contacts,blocks,healthHits,wear,lastDamage;double minX,maxX;
     String phase="initial";
     final Path command=Path.of("fixture-command.txt"),truth=Path.of("fixture-truth.json");
-    @Override public void onEnable() {
-        if(!Bukkit.getServer().getIp().equals("127.0.0.1"))throw new IllegalStateException("Fixture requires private loopback server");
+    @Override public void onEnable(){
+        if(!Bukkit.getServer().getIp().equals("127.0.0.1"))throw new IllegalStateException("Private loopback fixture only");
+        Bukkit.getPluginManager().registerEvents(this,this);
         Bukkit.getScheduler().runTaskTimer(this,()->{
-            try {
-                if(attacker==null&&!Bukkit.getOnlinePlayers().isEmpty())setup();
-                if(target==null)return;
-                ticks++;
-                if(phase.startsWith("movement"))target.setPos(Math.sin(ticks*.2)*.35,64,2);
-                if(Files.exists(command)){
-                    String value=Files.readString(command).trim();Files.delete(command);configure(value);
+            try{
+                if(target==null){
+                    var a=Bukkit.getPlayerExact("Player0");var d=Bukkit.getPlayerExact("ShieldDefender");
+                    if(a==null||d==null)return;
+                    attacker=((CraftPlayer)a).getHandle();target=((CraftPlayer)d).getHandle();
+                    for(int x=-5;x<=5;x++)for(int z=-18;z<=10;z++)a.getWorld().getBlockAt(x,63,z).setType(org.bukkit.Material.STONE);
+                    attacker.setGameMode(GameType.SURVIVAL);target.setGameMode(GameType.SURVIVAL);
+                    attacker.setNoGravity(true);target.setNoGravity(true);target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
+                    attacker.getAttribute(Attributes.ATTACK_SPEED).setBaseValue(8);configure("initial");
                 }
-                writeTruth();
+                if(Files.exists(command)){String value=Files.readString(command).trim();Files.delete(command);configure(value);}
+                int current=target.getOffhandItem().getDamageValue();
+                if(!target.getOffhandItem().isEmpty())wear+=Math.max(0,current-lastDamage);
+                else if(lastDamage>0)wear+=Math.max(0,336-lastDamage);
+                lastDamage=current;minX=Math.min(minX,target.getX());maxX=Math.max(maxX,target.getX());writeTruth();
             }catch(Exception e){throw new RuntimeException(e);}
         },1,1);
     }
-    void setup() {
-        var server=((CraftServer)Bukkit.getServer()).getServer();
-        attacker=((CraftPlayer)Bukkit.getOnlinePlayers().iterator().next()).getHandle();
-        attacker.setGameMode(GameType.SURVIVAL);attacker.setNoGravity(true);
-        for(int x=-4;x<=4;x++)for(int z=-4;z<=6;z++)attacker.getBukkitEntity().getWorld().getBlockAt(x,63,z).setType(org.bukkit.Material.STONE);
-        attacker.connection.teleport(0,64,0,0,0);
-        attacker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.MACE));
-        attacker.getAttribute(Attributes.ATTACK_SPEED).setBaseValue(8);
-        var profile=new GameProfile(UUID.nameUUIDFromBytes("PaperShieldFixture".getBytes(java.nio.charset.StandardCharsets.UTF_8)),"PaperShield");
-        target=new ServerPlayer(server,server.overworld(),profile,ClientInformation.createDefault()) {
-            @Override public void tick(){super.doTick();}
-            @Override public boolean isInvulnerableTo(net.minecraft.server.level.ServerLevel level,net.minecraft.world.damagesource.DamageSource source){return false;}
-            @Override public boolean hurtServer(net.minecraft.server.level.ServerLevel level,net.minecraft.world.damagesource.DamageSource source,float amount) {
-                contacts++;float hp=getHealth();int before=getOffhandItem().getDamageValue();
-                boolean result=super.hurtServer(level,source,amount);
-                int delta=getOffhandItem().isEmpty()?Math.max(0,336-before):Math.max(0,getOffhandItem().getDamageValue()-before);
-                wear+=delta;if(delta>0)blocks++;if(getHealth()<hp)healthHits++;
-                return result;
-            }
-        };
-        target.connection=new ServerGamePacketListenerImpl(server,new Connection(PacketFlow.SERVERBOUND),target,CommonListenerCookie.createInitial(profile,false));
-        target.setPos(0,64,2);target.setNoGravity(true);target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(1);
-        attacker.connection.send(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(target)));
-        server.overworld().addNewPlayer(target);configure("initial");
+    @EventHandler(priority=EventPriority.HIGHEST)
+    public void cancel(EntityDamageByEntityEvent e){if(target!=null&&e.getEntity().getUniqueId().equals(target.getUUID())&&phase.startsWith("cancel"))e.setCancelled(true);}
+    @SuppressWarnings("deprecation")
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=false)
+    public void damage(EntityDamageByEntityEvent e){
+        if(target==null||!e.getEntity().getUniqueId().equals(target.getUUID())||!e.getDamager().getUniqueId().equals(attacker.getUUID()))return;
+        contacts++;if(e.isCancelled())return;
+        if(e.isApplicable(org.bukkit.event.entity.EntityDamageEvent.DamageModifier.BLOCKING)&&e.getDamage(org.bukkit.event.entity.EntityDamageEvent.DamageModifier.BLOCKING)<0)blocks++;
+        if(e.getFinalDamage()>0)healthHits++;
     }
-    void configure(String value) {
-        phase=value;contacts=blocks=healthHits=wear=0;
-        target.invulnerableTime=0;target.setHealth(20);target.stopUsingItem();
-        target.setPos(0,64,2);target.setYRot(value.startsWith("rear")?0:180);target.setYHeadRot(target.getYRot());
+    void configure(String value){
+        phase=value;contacts=blocks=healthHits=wear=lastDamage=0;minX=maxX=0;
+        target.setInvulnerable(value.startsWith("invulnerable"));target.invulnerableTime=0;target.setHealth(20);target.stopUsingItem();
+        target.connection.teleport(0,64,value.startsWith("range")?8:2,value.startsWith("rear")?0:180,0);
         var shield=new ItemStack(Items.SHIELD);
-        if(value.startsWith("partial")||value.startsWith("zero")) {
+        if(value.startsWith("partial")||value.startsWith("zero")){
             var b=shield.get(DataComponents.BLOCKS_ATTACKS);
             var reductions=value.startsWith("partial")?List.of(new BlocksAttacks.DamageReduction(90,Optional.empty(),0,.5f)):b.damageReductions();
-            var itemDamage=value.startsWith("zero")?new BlocksAttacks.ItemDamageFunction(1000,0,0):b.itemDamage();
-            shield.set(DataComponents.BLOCKS_ATTACKS,new BlocksAttacks(0,b.disableCooldownScale(),reductions,itemDamage,b.bypassedBy(),b.blockSound(),b.disableSound()));
+            shield.set(DataComponents.BLOCKS_ATTACKS,new BlocksAttacks(0,b.disableCooldownScale(),reductions,value.startsWith("zero")?new BlocksAttacks.ItemDamageFunction(1000,0,0):b.itemDamage(),b.bypassedBy(),b.blockSound(),b.disableSound()));
         }
-        if(value.startsWith("break"))shield.setDamageValue(shield.getMaxDamage()-1);
+        if(value.startsWith("break")){shield.setDamageValue(335);lastDamage=335;}
         target.setItemSlot(EquipmentSlot.OFFHAND,shield);
-        if(!value.startsWith("idle"))target.startUsingItem(InteractionHand.OFF_HAND);
         attacker.setHealth(20);attacker.fallDistance=0;attacker.setNoGravity(!value.startsWith("smash"));
-        attacker.connection.teleport(0,value.startsWith("smash")?67.5:64,0,0,0);
-        attacker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.MACE));
+        attacker.removeEffect(net.minecraft.world.effect.MobEffects.SPEED);
+        if(value.startsWith("spearcharge"))attacker.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.SPEED,1000,4));
+        attacker.connection.teleport(0,value.startsWith("smash")?67.5:64,value.startsWith("spearcharge")?-14:0,0,0);
+        attacker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(value.startsWith("spear")?Items.IRON_SPEAR:Items.MACE));
     }
-    void writeTruth() throws Exception {
-        var config=io.papermc.paper.configuration.GlobalConfiguration.get();
-        String json="{\"phase\":\""+phase+"\",\"contacts\":"+contacts+",\"blocks\":"+blocks+",\"healthHits\":"+healthHits+",\"wear\":"+wear+",\"damage\":"+target.getOffhandItem().getDamageValue()+",\"health\":"+target.getHealth()+",\"obfuscation\":"+config.anticheat.obfuscation.items.enableItemObfuscation+",\"suppression\":"+config.unsupportedSettings.skipVanillaDamageTickWhenShieldBlocked+"}";
+    void writeTruth() throws Exception{
+        var c=io.papermc.paper.configuration.GlobalConfiguration.get();
+        String json="{\"phase\":\""+phase+"\",\"connectedClients\":"+Bukkit.getOnlinePlayers().size()+",\"contacts\":"+contacts+",\"blocks\":"+blocks+",\"healthHits\":"+healthHits+",\"wear\":"+wear+",\"damage\":"+target.getOffhandItem().getDamageValue()+",\"health\":"+target.getHealth()+",\"raised\":"+target.isUsingItem()+",\"movement\":"+(maxX-minX)+",\"obfuscation\":"+c.anticheat.obfuscation.items.enableItemObfuscation+",\"suppression\":"+c.unsupportedSettings.skipVanillaDamageTickWhenShieldBlocked+"}";
         Path temp=Path.of("fixture-truth.tmp");Files.writeString(temp,json);Files.move(temp,truth,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
     }
 }

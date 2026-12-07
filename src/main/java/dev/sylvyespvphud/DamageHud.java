@@ -25,8 +25,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 
 public final class DamageHud {
+    // Snapshot inventory for fall-generation guards and diagnostics, never a second resolver.
     static final AttackHistory<CombatAttempt> HISTORY = new AttackHistory<>();
-    private record HealthResult(CombatAttempt attack,double estimate,long received) {}
+    private record HealthResult(CombatAttempt attack,double estimate,long received,boolean unique) {}
     private static final List<HealthResult> healthResults=new ArrayList<>();
     private static final Map<java.util.UUID,Double> reportedHealth=new LinkedHashMap<>();
     private static int displayTicks;
@@ -50,8 +51,7 @@ public final class DamageHud {
     private static final DamageDeathMarkers deadPlayers=new DamageDeathMarkers();
     private static boolean localPlayerDead;
     private DamageHud() {}
-    static void remember(CombatAttempt candidate){remember(candidate,true);}
-    private static void remember(CombatAttempt candidate,boolean predictShield) {
+    static void remember(CombatAttempt candidate) {
         if(candidate.entry!=null)return;
         long now=CombatTiming.now(),remaining=candidate.created+candidate.retention-now;
         if(remaining<=0)return;
@@ -60,7 +60,7 @@ public final class DamageHud {
         }
         if(candidate.target instanceof Player player&&player.isAlive()&&!player.isDeadOrDying())deadPlayers.revive(player.getUUID());
         candidate.entry=HISTORY.add(candidate.target.getUUID(),candidate,now,remaining,candidate.settling);
-        if(predictShield)ShieldDamageHud.predict(candidate);
+        ShieldDamageHud.attempted(candidate);
     }
     static void clearPending() {
         HISTORY.clear();healthResults.clear();reportedHealth.clear();ShieldDamageHud.reset();spearFallbacks.clear();fallbackUncertainUntil=Long.MIN_VALUE;latestDisplayAttack=Long.MIN_VALUE;previousFall=Double.NaN;fallGeneration++;
@@ -111,6 +111,7 @@ public final class DamageHud {
     public static void damageEvent(ClientboundDamageEventPacket packet) {
         var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null)return;
         if(!(mc.level.getEntity(packet.entityId()) instanceof LivingEntity target))return;
+        ShieldDebug.observation("damage","target="+packet.entityId()+", cause="+packet.sourceCauseId()+", direct="+packet.sourceDirectId()+", type="+packet.sourceType().unwrapKey());
         if(packet.sourceCauseId()!=mc.player.getId()) {
             for(var snapshot:spearFallbacks) {
                 var attack=snapshot.attacks.get(target.getUUID());if(attack!=null)attack.contaminated=true;
@@ -123,20 +124,13 @@ public final class DamageHud {
                 var attack=snapshot.attacks.get(target.getUUID());
                 // An off-ray fallback is an attribution hypothesis for this health packet,
                 // not a second local shield contact for every retained spear swing.
-                if(attack!=null&&!attack.contaminated&&attack.entry==null){attack.contact=true;remember(attack,false);}
+                if(attack!=null&&!attack.contaminated&&attack.entry==null){attack.contact=true;remember(attack);}
             }
         }
-        if(HISTORY.entries().stream().noneMatch(e->e.value.target==target&&!e.cancelled&&!e.resolved&&e.expires>now)) {
-            var measured=ShieldDamageHud.lateHealth(target);
-            if(measured!=null){measured.healthObserved=true;queueHealth(measured,ShieldDamageHud.health(measured),now);return;}
+        if(packet.sourceDirectId()>=0&&packet.sourceDirectId()!=mc.player.getId()){
+            ShieldDamageHud.otherAttacker(target.getId());return;
         }
-        var observation=HISTORY.confirm(target.getUUID(),AttackHistory.Kind.HEALTH,a->a.contact,now);
-        if(observation!=null)observation.candidates.stream().filter(e->!e.value.healthObserved).findFirst().ifPresent(e->{
-            e.value.healthObserved=true;
-            // Retract the matching provisional shield contribution on attributed health
-            // evidence now; a later optional block sound must not erase this observation.
-            ShieldDamageHud.health(e.value);
-        });
+        ShieldDamageHud.landed(target,packet.getSource(mc.level));
     }
     private static void evaluateSpearCharge(Minecraft mc) {
         long time=CombatTiming.now();spearFallbacks.removeIf(snapshot->snapshot.expires<=time);
@@ -168,7 +162,7 @@ public final class DamageHud {
     public static void entityMoved(int entityId) {
         long now=CombatTiming.now();
         for(var entry:HISTORY.entries())if(entry.value.target.getId()==entityId)entry.value.samplePosition(now);
-        var mc=Minecraft.getInstance();if(mc.level!=null&&mc.level.getEntity(entityId) instanceof LivingEntity target)ShieldPoses.sample(target);
+        ShieldDamageHud.entityMoved(entityId);
     }
     public static void entityEvent(Entity entity,byte event) {
         if(entity instanceof LivingEntity living) {
@@ -184,12 +178,12 @@ public final class DamageHud {
         ShieldDamageHud.died(id);deadPlayers.mark(id);CumulativeDamageTracker.fade(id);
     }
     public static void tick(Minecraft mc){
-        if(mc.level!=level||mc.player==null){level=mc.level;ShieldDamageHud.reset();clearPending();spearContacts.clear();displayTicks=0;hit="";CumulativeDamageTracker.resetAll();deadPlayers.clear();localPlayerDead=false;return;}
+        if(mc.level!=level||mc.player==null){level=mc.level;ShieldDebug.reset();ShieldDamageHud.reset();clearPending();spearContacts.clear();displayTicks=0;hit="";CumulativeDamageTracker.resetAll();deadPlayers.clear();localPlayerDead=false;return;}
         if(!mc.player.isAlive()||mc.player.isDeadOrDying()){
             if(!localPlayerDead){ShieldDamageHud.reset();clearPending();spearContacts.clear();displayTicks=0;hit="";CumulativeDamageTracker.resetAll(true);deadPlayers.clear();localPlayerDead=true;}
             CumulativeDamageTracker.tick();return;
         }
-        localPlayerDead=false;observeFall(mc);ShieldPoses.tick(mc);
+        localPlayerDead=false;observeFall(mc);
         ShieldDamageHud.tick();
         if(displayTicks>0)displayTicks--;
         CumulativeDamageTracker.tick();
@@ -202,36 +196,37 @@ public final class DamageHud {
             if(!entry.value.type.enabled(config)||entry.value.target.isRemoved())HISTORY.discard(entry.target);
             else entry.value.samplePosition(now);
         }
-        for(var result:HISTORY.resolve(now).stream()
-                .sorted(java.util.Comparator.comparingLong(r->r.entry().value.sequence)).toList()) {
-            if(result.evidence().kind==AttackHistory.Kind.HEALTH)
-                queueHealth(result.entry().value,ShieldDamageHud.health(result.entry().value),result.evidence().received);
-        }
+        HISTORY.expire(now);
         finalizeHealth(now);
         for(var id:deadPlayers.ids())if(HISTORY.entries().stream().noneMatch(e->e.target.equals(id)))CumulativeDamageTracker.reset(id);
         evaluateSpearCharge(mc);
+    }
+    public static void entitySwing(int entityId,int action){
+        var mc=Minecraft.getInstance();if(mc.level!=null&&(action==0||action==3)){
+            var actor=mc.level.getEntity(entityId);if(actor!=null)ShieldDamageHud.foreignSwing(actor);
+        }
     }
     public static void profileChanged() {
         var mc=Minecraft.getInstance();level=mc.level;clearPending();spearContacts.clear();clearHealthDisplay();
         CumulativeDamageTracker.resetAll();deadPlayers.clear();localPlayerDead=false;
     }
     static void clearHealthDisplay(){displayTicks=0;hit="";}
-    static void queueHealth(CombatAttempt attack,double estimate,long received) {
+    static void queueHealth(CombatAttempt attack,double estimate,long received,boolean unique) {
         if(attack.healthApplied)return;
         attack.healthApplied=true;
-        if(estimate>0)healthResults.add(new HealthResult(attack,estimate,received));
+        if(estimate>0)healthResults.add(new HealthResult(attack,estimate,received,unique));
     }
     private static void finalizeHealth(long now) {
         var ready=healthResults.stream().filter(r->r.attack.calculated||r.attack.before>r.attack.target.getHealth()
                 ||r.attack.totem||now-r.received>=500).toList();
-        for(var result:ready)if(result.attack.calculated)show(result.attack,result.estimate);
+        for(var result:ready)if(result.attack.calculated)show(result.attack,result.estimate,true,result.received,result.unique);
         for(var id:ready.stream().filter(r->!r.attack.calculated).map(r->r.attack.target.getUUID()).distinct().toList()) {
             var batch=ready.stream().filter(r->!r.attack.calculated&&r.attack.target.getUUID().equals(id)).toList();
             double before=batch.stream().mapToDouble(r->r.attack.before).max().orElse(0);
             before=Math.min(before,reportedHealth.getOrDefault(id,before));
-            double health=batch.getFirst().attack.target.getHealth(),observed=Math.max(0,before-health);
+            double health=batch.getFirst().attack.target.getHealth(),observed=batch.stream().anyMatch(r->r.attack.contaminated)?0:Math.max(0,before-health);
             double weight=batch.stream().mapToDouble(r->r.estimate).sum();
-            for(var r:batch)show(r.attack,observed>0?observed*r.estimate/weight:r.estimate);
+            for(var r:batch)show(r.attack,observed>0?observed*r.estimate/weight:r.estimate,observed<=0,r.received,r.unique);
             if(observed>0)reportedHealth.put(id,health);
         }
         healthResults.removeAll(ready);
@@ -247,27 +242,37 @@ public final class DamageHud {
             Minecraft.getInstance().player.resetFallDistance();observeFall(Minecraft.getInstance());
         }
     }
-    private static void show(CombatAttempt attack,double amount) {
+    static void showOutcome(CombatAttempt attack,String text,long received){
+        var c=SylvyesPvPHud.DAMAGE_CONFIG.current();
+        if(c.enabled()&&c.hitEnabled()&&attack.type.enabled(c)&&allowDisplay(attack.sequence)){
+            ShieldDamageHud.healthHit(attack.target.getUUID());hit=text;hitAmount=Double.NaN;hitCritical=false;
+            displayTicks=Math.max(0,c.hitSeconds()*20-(int)((CombatTiming.now()-received)/50));
+        }
+        resetConfirmedFall(attack);
+    }
+    private static void show(CombatAttempt attack,double amount,boolean estimated,long received,boolean unique) {
         if(!Double.isFinite(amount)||amount<=0)return;var config=SylvyesPvPHud.DAMAGE_CONFIG.current();
         if(!config.enabled()||!attack.type.enabled(config))return;
-        if(config.trackerEnabled()&&attack.target instanceof Player player)recordTrackerHit(player.getUUID(),player.getName().getString(),amount,config.trackerSeconds()*20,config.trackerHudSeconds()*20,config.trackerHudAlwaysVisible(),!player.isAlive()||player.isDeadOrDying());
+        if(config.trackerEnabled()&&attack.target instanceof Player player)recordTrackerHit(player.getUUID(),player.getName().getString(),amount,config.trackerSeconds()*20,config.trackerHudSeconds()*20,config.trackerHudAlwaysVisible(),!player.isAlive()||player.isDeadOrDying(),estimated);
         resetConfirmedFall(attack);
         if(config.hitEnabled()&&allowDisplay(attack.sequence)) {
-            ShieldDamageHud.healthHit(attack.target.getUUID());hit=DamageText.format(config.hitTemplate(),attack.blocks,amount);
-            hitAmount=amount;hitCritical=attack.critical;displayTicks=config.hitSeconds()*20;
+            ShieldDamageHud.healthHit(attack.target.getUUID());hit=DamageText.format(config.hitTemplate(),attack.blocks,amount,estimated);
+            hitAmount=amount;hitCritical=unique&&attack.critical;
+            displayTicks=Math.max(0,config.hitSeconds()*20-(int)((CombatTiming.now()-received)/50));
         }
     }
-    static void recordTrackerHit(java.util.UUID id,String name,double amount,int storageTicks,int hudTicks,boolean always,boolean deadNow){
-        CumulativeDamageTracker.record(id,name,amount,storageTicks,hudTicks,always);
+    static void recordTrackerHit(java.util.UUID id,String name,double amount,int storageTicks,int hudTicks,boolean always,boolean deadNow){recordTrackerHit(id,name,amount,storageTicks,hudTicks,always,deadNow,false);}
+    private static void recordTrackerHit(java.util.UUID id,String name,double amount,int storageTicks,int hudTicks,boolean always,boolean deadNow,boolean estimated){
+        CumulativeDamageTracker.record(id,name,amount,storageTicks,hudTicks,always,estimated);
         if(deadNow||deadPlayers.contains(id)){deadPlayers.mark(id);CumulativeDamageTracker.reset(id);}
     }
     static boolean deathMarked(java.util.UUID id){return deadPlayers.contains(id);}
     static void playerRevived(java.util.UUID id){deadPlayers.revive(id);}
     public static void resetTracker(){ShieldDamageHud.resetTracker();CumulativeDamageTracker.resetAll(true);deadPlayers.clear();}
     static String visibleHit(){return ShieldDamageHud.hitVisible()?ShieldDamageHud.hitText(SylvyesPvPHud.DAMAGE_CONFIG.current()):displayTicks>0?hit:"";}
-    static double visibleHitAmount(){return ShieldDamageHud.hitVisible()?ShieldDamageHud.HITS.amount():displayTicks>0?hitAmount:Double.NaN;}
+    static double visibleHitAmount(){return ShieldDamageHud.hitVisible()?ShieldDamageHud.hitAmount():displayTicks>0?hitAmount:Double.NaN;}
     static boolean visibleHitCritical(){return !ShieldDamageHud.hitVisible()&&displayTicks>0&&hitCritical;}
     static boolean showFall(double distance){return showFall(distance,1.5);}
     static boolean showFall(double distance,double threshold){return Double.isFinite(distance)&&Double.isFinite(threshold)&&distance>threshold;}
-    public static void extract(GuiGraphicsExtractor g,DeltaTracker delta){var mc=Minecraft.getInstance();var p=mc.player;if(p==null||mc.level==null||mc.gui.screen()!=null||mc.gui.hud.isHidden()||!p.isAlive()||p.isSpectator()){ShieldDebug.hidden(p==null||mc.level==null?"no world":mc.gui.screen()!=null?"menu open":mc.gui.hud.isHidden()?"F1 hidden":!p.isAlive()?"dead":"spectator");return;}var c=SylvyesPvPHud.DAMAGE_CONFIG.current();if(!c.enabled()){ShieldDebug.hidden("damage module disabled");return;}double fallBlocks=p.fallDistance;if(c.fallEnabled()&&showFall(fallBlocks,c.fallThreshold()))HudRenderer.textColor(g,DamageText.format(c.fallTemplate(),fallBlocks,0),SylvyesPvPHud.HUD_CONFIG.current().fall(),c.fallColors().color(fallBlocks));if(c.hitEnabled()&&!visibleHit().isEmpty()){Component text=Component.literal(visibleHit());if(c.boldCriticalDamage()&&visibleHitCritical())text=text.copy().withStyle(ChatFormatting.BOLD);HudRenderer.textColor(g,text,SylvyesPvPHud.HUD_CONFIG.current().hit(),c.effectiveHitColors().color(visibleHitAmount()));}String total=CumulativeDamageTracker.visible(c.trackerTemplate());if(c.trackerEnabled()&&!total.isEmpty())HudRenderer.text(g,total,SylvyesPvPHud.HUD_CONFIG.current().damageTracker(),0,CumulativeDamageTracker.opacity());String shieldTotal=ShieldDamageHud.TRACKER.visible(c.shieldTrackerTemplate());ShieldDebug.rendered(c.hitEnabled()&&ShieldDamageHud.hitVisible(),c.shieldTrackerEnabled()&&!shieldTotal.isEmpty());if(c.shieldTrackerEnabled()&&!shieldTotal.isEmpty())HudRenderer.text(g,shieldTotal,SylvyesPvPHud.HUD_CONFIG.current().shieldTracker(),0,ShieldDamageHud.TRACKER.opacity());}
+    public static void extract(GuiGraphicsExtractor g,DeltaTracker delta){var mc=Minecraft.getInstance();var p=mc.player;if(p==null||mc.level==null||mc.gui.screen()!=null||mc.gui.hud.isHidden()||!p.isAlive()||p.isSpectator()){ShieldDebug.hidden(p==null||mc.level==null?"no world":mc.gui.screen()!=null?"menu open":mc.gui.hud.isHidden()?"F1 hidden":!p.isAlive()?"dead":"spectator");return;}var c=SylvyesPvPHud.DAMAGE_CONFIG.current();if(!c.enabled()){ShieldDebug.hidden("damage module disabled");return;}double fallBlocks=p.fallDistance;if(c.fallEnabled()&&showFall(fallBlocks,c.fallThreshold()))HudRenderer.textColor(g,DamageText.format(c.fallTemplate(),fallBlocks,0),SylvyesPvPHud.HUD_CONFIG.current().fall(),c.fallColors().color(fallBlocks));if(c.hitEnabled()&&!visibleHit().isEmpty()){Component text=Component.literal(visibleHit());if(c.boldCriticalDamage()&&visibleHitCritical())text=text.copy().withStyle(ChatFormatting.BOLD);HudRenderer.textColor(g,text,SylvyesPvPHud.HUD_CONFIG.current().hit(),c.effectiveHitColors().color(visibleHitAmount()));}String total=CumulativeDamageTracker.visible(c.trackerTemplate());if(c.trackerEnabled()&&!total.isEmpty())HudRenderer.text(g,total,SylvyesPvPHud.HUD_CONFIG.current().damageTracker(),0,CumulativeDamageTracker.opacity());String shieldTotal=ShieldDamageHud.trackerText(c);ShieldDebug.rendered(c.hitEnabled()&&ShieldDamageHud.hitVisible(),c.shieldTrackerEnabled()&&!shieldTotal.isEmpty());if(c.shieldTrackerEnabled()&&!shieldTotal.isEmpty())HudRenderer.text(g,shieldTotal,SylvyesPvPHud.HUD_CONFIG.current().shieldTracker(),0,ShieldDamageHud.trackerOpacity());ShieldDebug.extract(g);}
 }

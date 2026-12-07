@@ -48,6 +48,10 @@ public abstract class DamageEventMixin {
         var player = Minecraft.getInstance().player;
         if (player != null) player.resetFallDistance();
     }
+    @Inject(method="handleAnimate",at=@At("TAIL"))
+    private void sylvyespvphud$foreignSwing(net.minecraft.network.protocol.game.ClientboundAnimatePacket packet,CallbackInfo ci){
+        DamageHud.entitySwing(packet.getId(),packet.getAction());
+    }
     @Inject(method = "handleDamageEvent", at = @At("TAIL"))
     private void sylvyespvphud$damage(ClientboundDamageEventPacket packet, CallbackInfo ci) {
         DamageHud.damageEvent(packet);

@@ -5,7 +5,7 @@ SylvyesPvPHud is a client-only Fabric HUD and quality-of-life mod for Minecraft 
 The mod includes six modules plus the shared HUD Studio workspace:
 
 - **Elytra Pitch Bar** — a configurable on-screen pitch reference for repeatable elytra approaches and mace dives.
-- **Damage Counter** — displays accumulated fall distance, confirmed health damage, and immediate shield estimates, with Reported and Calculated modes.
+- **Damage Counter** — displays accumulated fall distance, confirmed health damage, and confirmed shield blocks, with Reported and Calculated modes.
 - **Attribute Swaps** — gives visual and sound feedback when a hotbar selection changes the player’s active attack attributes.
 - **Survival instincts** — warns when a totem should be moved to the offhand and displays configurable low-health and low-saturation alerts, including optional audio cues.
 - **Reach Outlines** — highlights reachable placement faces in wireframe or tint mode, with independent liquid source outlines, water/lava filters, and a nearest-source count limit. Color, opacity, width, and hard-to-reach face behavior are configurable for each.
@@ -18,7 +18,7 @@ Created by **Sylvye**. Source code: [github.com/Sylvye/SylvyesPvPHud](https://gi
 ## Install
 
 1. Install Minecraft 26.2 with Fabric Loader 0.19.3 or newer and Java 25.
-2. Put `sylvyespvphud-1.2.15-shield-rework.1.jar` and **Fabric API 0.158.0+26.2** in your instance's `mods` folder.
+2. Put `sylvyespvphud-1.2.16-shield-registration.1.jar` and **Fabric API 0.158.0+26.2** in your instance's `mods` folder.
 3. Optionally install **Mod Menu 20.0.1** for the configuration button.
 
 The mod is client-only
@@ -69,19 +69,21 @@ Existing `config/sylvyespvphud.json` settings are imported when the first profil
 
 **Reported** prefers server health updates and uses the saved calculation when no positive health delta arrives within 500 ms of a confidently attributed confirmation. Absorption damage is not included; overlapping damage from other sources may affect observed health loss.
 
-**Calculated** works without target health updates. It snapshots the weapon and relevant attack state, includes weapon attributes, cooldown, critical hits, and applicable damage enchantments, and predicts spear charges from client-visible movement and targeting data. Spear prediction is read-only and never invokes combat actions or sends packets. Charge damage uses the player's base attack damage plus the relative-velocity bonus; unlike a jab, it does not include the spear's material attack modifier or Strength and Weakness modifiers. Health damage requires an attacker-tagged server damage event. Shield feedback uses immediate local prediction as described below; server sounds, durability updates, and block events are optional.
+**Calculated** works without target health updates. It snapshots the weapon and relevant attack state, includes weapon attributes, cooldown, critical hits, and applicable damage enchantments, and predicts spear charges from client-visible movement and targeting data. Spear prediction is read-only and never invokes combat actions or sends packets. Charge damage uses the player's base attack damage plus the relative-velocity bonus; unlike a jab, it does not include the spear's material attack modifier or Strength and Weakness modifiers. Health damage requires an attacker-tagged server damage event. Shield outcomes require matching block evidence. Calculated mode estimates the amount of a confirmed outcome; it does not guess whether an attack landed or was blocked.
 
 Strength, Weakness, custom attack attributes, and attribute swaps are included in attack snapshots. Reported mode prefers observed health loss, but uses the saved calculation when health synchronization, invulnerability behavior, or a totem activation prevents a reliable positive health delta.
 
 **Bold critical damage** is enabled by default. It bolds damage only after a server-confirmed ordinary attack met every vanilla critical-hit condition at attack time. Falling alone is insufficient, and spear jabs and charges are never styled as critical hits.
 
-Each attack retains its own weapon, cooldown, fall distance, critical state, and defense snapshot. A later weak swing cannot overwrite a pending smash. Each server confirmation consumes the oldest eligible, unconsumed attack snapshot saved before it arrived. Different overlapping damage estimates do not suppress confirmed hits; Calculated mode remains an ordered best-effort estimate because the server supplies no client swing identifier. Health confirmations expire individually without cancelling newer hits. Shield estimates survive reconciliation expiry until their ordinary HUD/reset timeout.
+Each attack retains its own weapon, cooldown, fall distance, critical state, and defense snapshot. A later weak swing cannot overwrite a pending smash. The queue reserves ordered slots for server observations, but reservation does not prove which swing caused an event. Different possible calculations remain unavailable while the confirmed outcome stays visible. This uncertainty follows the remaining candidates, so consuming an old slot cannot make a weak follow-up falsely certain. Confirmed contributions survive reconciliation expiry until their ordinary HUD/reset timeout.
 
-Shield feedback appears immediately for a plausible frontal attack against an equipped shield, even if the opponent's use flag, blocking component, durability, and block sounds are hidden. Vanilla shields are recognized by item identity; visible custom blocking components are respected. Prediction accepts the blocking angle plus 15° and recent poses over `clamp(ping + 150 ms, 350 ms, 1000 ms)`. Clearly rear-facing contacts are excluded. A carried, lowered shield can therefore produce a provisional prediction; an attributed health hit corrects it. Classification remains active with shield displays disabled, and confirmed partial blocks may contribute once to each channel.
+Outgoing attacks are pending attempts. Carrying a shield, raising it, facing the attacker, swinging, or receiving no health update never establishes a block. Confirmed server damage events attributable to the local melee attack produce **Hit landed** feedback; matching block sounds, statuses, shield wear, or physical breaks produce **Blocked**. Supporting animation and facing information helps correlation but never creates damage by itself. Classification remains active with shield displays disabled.
 
-Network correlation uses elapsed monotonic time. Reconciliation retains attacks for `clamp(2 × ping + 500 ms, 2000 ms, 6000 ms)`; health evidence settles for `clamp(ping / 2 + 100 ms, 150 ms, 500 ms)` (2000/200 ms without ping). Shield prediction never waits for that interval. Positional sounds use recorded target positions and require a unique target; entity-bound sounds identify their target directly. Missing or expired evidence leaves an unverified estimate, rather than deleting visible damage.
+Outcome certainty and amount certainty are independent. A known block or landed hit appears immediately after its evidence arrives, even when different pending snapshots prevent a reliable amount. Known partial blocks can contribute to both channels; adjacent blocked and landed contacts remain separate. Unknown amounts do not change numerical totals. Calculated values and Reported calculation fallbacks are marked `~`; measurements retain their existing damage/durability units.
 
-**Use enemy gear** is available only in calculated mode. It estimates post-gear health damage using client-visible armor, toughness, Protection, and Breach. It intentionally excludes Resistance, absorption, server plugins, and equipment hidden from the client, so the result is a best-effort estimate. Shield predictions also depend on client-visible state and may differ from server decisions under latency or custom combat rules.
+Network correlation uses monotonic time. Attempts are retained for `clamp(2 × ping + 500 ms, 2000 ms, 6000 ms)`; related evidence settles for `clamp(ping / 2 + 100 ms, 150 ms, 500 ms)` (2000/200 ms without ping). Outcome feedback does not wait for amount attribution. Positional sounds use recorded target positions and require a unique target; entity-bound sounds identify their target directly. Missing or expired evidence leaves the normal HUD and its timers unchanged. Some servers suppress every differentiating block signal; these attacks remain unconfirmed rather than becoming invented shield hits.
+
+**Use enemy gear** is available only in calculated mode. It estimates post-gear health damage using client-visible armor, toughness, Protection, and Breach. It intentionally excludes Resistance, absorption, server plugins, and equipment hidden from the client, so the result is a best-effort estimate. Shield amount estimates also depend on client-visible state and may differ from server decisions under latency or custom combat rules.
 
 The Minecraft 26.2 formula, verified against the bundled `MaceItem` and `Player` implementations and `data/minecraft/enchantment/density.json`, is:
 
@@ -126,15 +128,13 @@ In **Damage → Tracker**, **Show shield total** adds a separate HUD field with 
 
 In **Damage → Hit Damage**, **Include shield damage** displays a running shield sum using its own message and the existing hit appearance and display duration. Each shield hit refreshes the sum and timer. A health hit, including a partial block, ends only that opponent's hit shield streak. Other opponents keep their sums until their own timeout.
 
-Both features default off and follow the existing enabled-weapon settings (mace, spear jab/charge, and enabled sword/axe attacks). Eligible attacks update both enabled shield outputs by the next rendered frame. Estimates show `~18.0`; templates without `{damage}` append `(estimated)`. A zero-cost block remains visible as `~0.0 shield damage`.
+Both features default off and follow enabled mace, spear, and sword/axe settings. Confirmed block feedback reaches both enabled outputs by the next rendered frame after evidence arrives. Unknown amounts display **Blocked**, not zero. Known zero-cost blocks remain visible as `~0.0 shield damage`.
 
-**Reported** starts with the saved durability estimate immediately. Observed equipment wear replaces the associated predicted batch subtotal once, including coalesced updates and actual Unbreaking rolls. Duplicate/replayed observations add nothing. A mixed measured/estimated total retains `~`. **Calculated** keeps its saved estimate; **Use enemy gear** applies average visible Unbreaking reduction. Corrections do not extend display deadlines, revive expired streaks, or replace a newer hit display. Other attackers make attribution uncertain without deleting local predictions.
+**Reported** records the observed shield durability decrease once, including coalesced updates and actual Unbreaking rolls. A matching measurement replaces the corresponding calculation, never adds the original hit twice. **Calculated** retains a saved calculation when its numerical attribution is reliable; **Use enemy gear** applies average visible Unbreaking reduction. Different possible calculations keep the generic outcome visible without inventing an amount. Other attackers and competing projectiles exclude ambiguous anonymous observations from local totals.
 
-Confirmed shield removal/replacement and physical breakage separate shield generations and start fresh totals; cosmetic names, hidden enchantments, and cached lower-durability snapshots do not prove replacement. A physical break retains the final visible result for the normal duration. Legacy block/disable statuses 29/30 are supported; disabling a shield is distinct from breaking the item. Death, disconnect, and profile changes reset ownership.
+Corrections retain original display deadlines and cannot revive expired streaks or replace newer hit displays. Equipping a used shield establishes a baseline: its pre-existing damage is never credited as a new hit. Explicit hand swaps preserve that baseline and shield generation. Shield replacement and physical breaks separate generations; cosmetic data changes and cached lower-durability packets do not prove replacement. Legacy disable status 30 is distinct from physical breakage. Death, disconnect, and profile changes reset ownership.
 
-`/shielddebug` is a client-only diagnostic showing the loaded build, active profile, enabled outputs, last transmitted attack, prediction decision, observed signals, and render result. Normal operation needs no command or compatibility toggle. Exact hidden server damage cannot be known by a client-only mod: estimates can include frontal attacks the server rejected or treated as unblocked until an attributable correction arrives.
-
-Vanilla blocks may be confirmed by block sounds or equipment changes instead of an attacker-tagged damage packet. Shield tracking correlates recent local attacks with server block sounds, durability updates, and break events. Silent blocks entirely prevented by Unbreaking may have no observable confirmation; simultaneous attackers or server plugins can also make attribution uncertain. Reported measurements are exact item-durability deltas, but attribution can remain uncertain; fallback values and Calculated mode remain estimates. Server packets contain neither an exact damage amount nor a client swing identifier, so a client-only HUD cannot resolve every overlapping attack or custom server rule.
+`/shielddebug` reports build, profile, enabled outputs, transmitted attacks, observed evidence, and rendering. `/shielddebug dev on` adds a separate neutral **Unconfirmed** diagnostic overlay; `/shielddebug dev off` hides it. Development feedback never changes normal HUD counters or timers and defaults off, including after disconnect. `/shielddebug dump` saves a bounded local combat trace under `logs/`; it contains no chat or server address. Normal use requires no command, server plugin, or compatibility toggle.
 
 ## Build and test
 
@@ -147,6 +147,7 @@ Requires JDK 25; Gradle is provided by the wrapper.
 ./gradlew runClientGameTest -PwithoutModMenu
 ./gradlew runClientGameTest -PwithoutModMenu -PreachOutlineTests
 ./gradlew runClientGameTest -PwithoutModMenu -PcombatTests
+./gradlew runClientGameTest -PwithoutModMenu -PshieldRegistrationTests
 ./gradlew runPaperShieldIntegration
 ```
 

@@ -1,5 +1,5 @@
 plugins { id 'net.fabricmc.fabric-loom' version '1.17.20' }
-version = '1.2.15-shield-rework.1'
+version = '1.2.16-shield-registration.1'
 group = 'dev.sylvyespvphud'
 repositories { mavenCentral(); maven { url = 'https://maven.terraformersmc.com/releases/' } }
 dependencies {
@@ -27,7 +27,7 @@ fabricApi {
 tasks.named('processGametestResources') {
     def combatTests = providers.gradleProperty('combatTests').isPresent()
     def paperTests = providers.gradleProperty('paperShieldIntegration').isPresent()
-    def predictionTests = providers.gradleProperty('shieldPredictionTests').isPresent()
+    def predictionTests = providers.gradleProperty('shieldPredictionTests').isPresent() || providers.gradleProperty('shieldRegistrationTests').isPresent()
     def reachOutlineTests = providers.gradleProperty('reachOutlineTests').isPresent()
     inputs.property('combatTests', combatTests)
     inputs.property('paperTests', paperTests)
@@ -38,9 +38,9 @@ tasks.named('processGametestResources') {
             def json = new groovy.json.JsonSlurper().parseText(line)
             json.entrypoints['fabric-client-gametest'] = json.entrypoints['fabric-client-gametest'].findAll {
                 paperTests ? it.endsWith('PaperShieldIntegrationTest') :
-                    predictionTests ? it.endsWith('ShieldPredictionSmokeTest') :
+                    predictionTests ? it.endsWith('ShieldRegistrationSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') :
                     reachOutlineTests ? it.endsWith('ReachOutlinesSmokeTest') :
-                    combatTests ? it.endsWith('HudSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') || it.endsWith('SustainedCombatSmokeTest') || it.endsWith('ShieldPredictionSmokeTest') || it.endsWith('RepotSmokeTest') :
+                    combatTests ? it.endsWith('HudSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') || it.endsWith('SustainedCombatSmokeTest') || it.endsWith('ShieldRegistrationSmokeTest') || it.endsWith('RepotSmokeTest') :
                     !it.endsWith('PaperShieldIntegrationTest')
             }
             groovy.json.JsonOutput.toJson(json)
