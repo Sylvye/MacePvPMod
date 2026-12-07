@@ -1,7 +1,9 @@
 package dev.sylvyespvphud;
 
-/** Highlight data travels with each entity's render state, never a global render context. */
+/** Highlight eligibility and color travel with each entity's render state. */
 public interface PlayerOutlineState {
+    int sylvyespvphud$outline();
+    void sylvyespvphud$outline(int color);
     int sylvyespvphud$tint();
     void sylvyespvphud$tint(int color);
 }

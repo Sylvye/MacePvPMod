@@ -34,7 +34,7 @@ Profiles may own exact multiplayer server addresses. Hostnames are case-insensit
 
 ### Player Outlines
 
-Highlight selected teammates using **Vanilla Glow** or **Shader**. Vanilla Glow uses the selected outline color through walls; an existing vanilla glowing effect keeps its own color. Shader tints visible player skin and worn armor, with intensity from 0–100%; held items retain their colors. Defaults are enabled, green (`#55FF55`), Vanilla Glow, and 50% Shader intensity. This is visual assistance and does not block attacks.
+Highlight selected teammates using **Outline** or **Shader**. Outline uses the selected color around visible player surfaces and equipment; walls hide covered portions. Actual Minecraft glowing effects retain their color, priority, and normal through-wall visibility. Shader tints visible player skin and worn armor, with intensity from 0–100%; held items retain their colors. Defaults are enabled, green (`#55FF55`), Outline, and 50% Shader intensity. This is visual assistance and does not block attacks.
 
 Use `/playeroutline add <username>`, `/playeroutline remove <username>`, or `/playeroutline list`, or open **Player Outlines → Manage whitelist** in settings. Lookup works from the main menu and in singleplayer as well as multiplayer: the client asynchronously verifies the Java username with Mojang and saves its UUID. Unknown accounts and failed lookups are not added. Internet access is required for additions. Matching uses official account UUIDs; servers substituting UUIDs are not matched by name.
 

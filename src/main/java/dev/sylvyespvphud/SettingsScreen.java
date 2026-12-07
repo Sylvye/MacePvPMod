@@ -41,7 +41,7 @@ public final class SettingsScreen extends Screen {
         choice(r,"Mode",c.mode().label(),()->draft.playerOutlines("mode",c.mode().next()),c.enabled());
         color(r,"Highlight color",c.color(),v->draft.playerOutlines("color",v),c.enabled());
         slider(r,"Intensity","Shader tint strength.",c.intensity()*100,0,100,1,v->draft.playerOutlines("intensity",v/100),c.enabled()&&c.mode()==PlayerOutlineConfig.Mode.SHADER);
-        note(r,"Vanilla Glow preserves existing glowing effects. Shader tints visible skin and armor.");
+        note(r,"Outline respects walls. Actual glowing effects keep their normal behavior. Shader tints visible skin and armor.");
         action(r,"Manage whitelist",()->minecraft.gui.setScreen(new PlayerOutlineWhitelistScreen(this)));
         note(r,"Whitelist changes save immediately, apply to every profile, and are kept when resetting settings.");
         reset(r);

@@ -13,7 +13,8 @@ public abstract class PlayerOutlineExtractMixin {
     @Inject(method="extractRenderState", at=@At("TAIL"))
     private void sylvyespvphud$extract(Entity entity, EntityRenderState state, float partialTick, CallbackInfo ci) {
         ((PlayerOutlineState)state).sylvyespvphud$tint(PlayerOutlines.tint(entity));
-        if (PlayerOutlines.glow(entity) && !entity.isCurrentlyGlowing())
-            state.outlineColor = 0xff000000 | PlayerOutlines.config().color();
+        ((PlayerOutlineState)state).sylvyespvphud$outline(
+                PlayerOutlines.outline(entity) && !state.appearsGlowing() && !state.isInvisible
+                        ? 0xff000000 | PlayerOutlines.config().color() : 0);
     }
 }

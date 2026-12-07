@@ -25,7 +25,7 @@ public final class PlayerOutlines {
     public static boolean selected(Entity entity) {
         return entity instanceof Player && entity != Minecraft.getInstance().player && WHITELIST.contains(entity.getUUID());
     }
-    public static boolean glow(Entity entity) {
+    public static boolean outline(Entity entity) {
         return config.enabled() && config.mode() == PlayerOutlineConfig.Mode.VANILLA_GLOW && selected(entity);
     }
     public static int tint(Entity entity) {
@@ -61,6 +61,7 @@ public final class PlayerOutlines {
     }
     public static void register() {
         WHITELIST.load();
+        PlayerOutlineRenderer.initialize();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal("playeroutline")
                 .executes(context -> { SylvyesPvPHud.message("Usage: /playeroutline add <username> | remove <username> | list"); return 1; })
                 .then(literal("add").then(argument("username", StringArgumentType.word())

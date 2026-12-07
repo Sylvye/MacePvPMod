@@ -7,6 +7,9 @@ import org.spongepowered.asm.mixin.Unique;
 
 @Mixin(EntityRenderState.class)
 public abstract class PlayerOutlineStateMixin implements PlayerOutlineState {
+    @Unique private int sylvyespvphud$outline;
+    public int sylvyespvphud$outline() { return sylvyespvphud$outline; }
+    public void sylvyespvphud$outline(int color) { sylvyespvphud$outline = color; }
     @Unique private int sylvyespvphud$tint = -1;
     public int sylvyespvphud$tint() { return sylvyespvphud$tint; }
     public void sylvyespvphud$tint(int color) { sylvyespvphud$tint = color; }

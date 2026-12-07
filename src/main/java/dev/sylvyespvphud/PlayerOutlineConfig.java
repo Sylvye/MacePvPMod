@@ -3,7 +3,8 @@ package dev.sylvyespvphud;
 /** Appearance belongs to a profile; membership deliberately does not. */
 public record PlayerOutlineConfig(boolean enabled, Mode mode, int color, double intensity) {
     public enum Mode {
-        VANILLA_GLOW("Vanilla Glow"), SHADER("Shader");
+        // Keep the stored enum name so existing profiles and shared profiles remain compatible.
+        VANILLA_GLOW("Outline"), SHADER("Shader");
         private final String label;
         Mode(String label) { this.label = label; }
         public String label() { return label; }

@@ -9,10 +9,14 @@
     "LocatorBarMixin",
     "AttackPacketMixin",
     "PlayerOutlineStateMixin",
-    "PlayerOutlineGlowMixin",
     "PlayerOutlineExtractMixin",
     "PlayerOutlineModelMixin",
-    "PlayerOutlineArmorMixin"
+    "PlayerOutlineArmorMixin",
+    "PlayerOutlineCaptureMixin",
+    "PlayerOutlineSubmitMixin",
+    "PlayerOutlineLevelMixin",
+    "PlayerOutlineReloadMixin",
+    "PlayerOutlinePipelinesAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

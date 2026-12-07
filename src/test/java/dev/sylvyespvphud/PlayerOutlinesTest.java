@@ -32,6 +32,13 @@ class PlayerOutlinesTest {
         assertThrows(IllegalArgumentException.class,()->list.add(new PlayerOutlineWhitelist.Entry(null,"Teammate")));
         assertThrows(IllegalArgumentException.class,()->list.add(new PlayerOutlineWhitelist.Entry(UUID.randomUUID(),"invalid name")));
     }
+    @Test void savedVanillaGlowModeMigratesToDepthTestedOutlineWithoutChangingAppearance() {
+        var gson=new Gson();
+        var settings=gson.fromJson("{\"enabled\":true,\"mode\":\"VANILLA_GLOW\",\"color\":1193046,\"intensity\":0.75}",PlayerOutlineConfig.class).validated();
+        assertEquals("Outline",settings.mode().label());assertEquals(0x123456,settings.color());assertEquals(.75,settings.intensity());
+        assertEquals(PlayerOutlineConfig.Mode.SHADER,settings.mode().next());
+        assertEquals(settings,gson.fromJson(gson.toJson(settings),PlayerOutlineConfig.class).validated());
+    }
     @Test void tintEndpointsPreserveAlphaAndOriginalEquipmentColor() {
         var neutral=new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.SHADER,0x55ff55,0);
         var full=new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.SHADER,0x55ff55,1);

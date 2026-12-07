@@ -42,11 +42,25 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
         mc.getEntityRenderDispatcher().getPlayerRenderer(player).submit(state,new PoseStack(),collector,camera);
         return colors;
     }
+    private static int outlinePixels(ClientGameTestContext context,String name) {
+        var path=context.takeScreenshot(name);
+        try {
+            var image=javax.imageio.ImageIO.read(path.toFile());int pixels=0;
+            for(int y=0;y<image.getHeight();y++)for(int x=0;x<image.getWidth();x++) {
+                int rgb=image.getRGB(x,y),r=rgb>>16&255,g=rgb>>8&255,b=rgb&255;
+                if(g>220&&r>=60&&r<=130&&b>=60&&b<=130)pixels++;
+            }
+            return pixels;
+        } catch(java.io.IOException error) { throw new AssertionError(error); }
+    }
     @Override public void runTest(ClientGameTestContext context) {
         var original=new AtomicReference<ProfileSettings>();var target=new AtomicReference<RemotePlayer>();
         UUID id=UUID.randomUUID();String name="OutlineTest";
+        var occluder=new AtomicReference<RemotePlayer>();
+        var windowSize=new AtomicReference<int[]>();
         context.runOnClient(mc->{
             original.set(ProfileSettings.current());
+            windowSize.set(new int[]{mc.getWindow().getScreenWidth(),mc.getWindow().getScreenHeight()});
             mc.gui.setScreen(new SettingsScreen(null,9));
             click(mc.gui.screen(),"Manage whitelist");
             check(mc.gui.screen() instanceof PlayerOutlineWhitelistScreen,"Whitelist unavailable outside a world");
@@ -70,20 +84,61 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
                 player.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.DIAMOND_CHESTPLATE));
                 player.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.DIAMOND_SWORD));
                 PlayerOutlines.activate(new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.VANILLA_GLOW,0x55ff55,.5));
-                check(mc.shouldEntityAppearGlowing(player),"Custom glow missing");
+                check(!mc.shouldEntityAppearGlowing(player),"Custom outline forced native glow");
                 check(!mc.shouldEntityAppearGlowing(mc.player),"Local player highlighted");
                 var state=mc.getEntityRenderDispatcher().extractEntity(player,1);
-                check(state.outlineColor==0xff55ff55,"Custom glow color missing");
+                check(state.outlineColor==0,"Custom outline entered native glow pass");
+                check(((PlayerOutlineState)state).sylvyespvphud$outline()==0xff55ff55,"Custom outline color missing");
                 player.nativeGlow(true);state=mc.getEntityRenderDispatcher().extractEntity(player,1);
                 check(state.outlineColor==(0xff000000|player.getTeamColor()),"Vanilla glow lost priority");
+                check(((PlayerOutlineState)state).sylvyespvphud$outline()==0,"Native glow did not suppress custom outline");
                 player.nativeGlow(false);
             });
-            context.waitTicks(3);context.takeScreenshot("player-outlines-glow");
+            context.waitTicks(3);int exposed=outlinePixels(context,"player-outlines-outline");
+            check(exposed>50,"No visible custom outline pixels: "+exposed);
+            context.runOnClient(mc->{
+                var front=new TestPlayer(mc.level,new GameProfile(UUID.randomUUID(),"Occluder"));
+                front.setId(2000111);front.setPos(target.get().position().add(0,0,-.75));
+                front.setYRot(180);front.setYHeadRot(180);front.setNoGravity(true);
+                front.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.DIAMOND_CHESTPLATE));
+                front.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.DIAMOND_SWORD));
+                mc.level.addEntity(front);occluder.set(front);
+            });
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-overlap")<exposed,"Outline ignored a nearer player");
+            context.runOnClient(mc->occluder.get().discard());
+            context.waitTicks(3);
+            var reload=new AtomicReference<java.util.concurrent.CompletableFuture<Void>>();
+            context.runOnClient(mc->reload.set(mc.reloadResourcePacks()));
+            context.waitFor(mc->reload.get().isDone()&&mc.gui.overlay()==null);
+            context.runOnClient(mc->reload.get().join());
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-reloaded")>50,"Outline lost after resource reload");
+            context.runOnClient(mc->mc.getWindow().setWindowed(windowSize.get()[0]+160,windowSize.get()[1]+90));
+            context.waitFor(mc->mc.gameRenderer.mainRenderTarget().width!=windowSize.get()[0]);
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-resized")>50,"Outline lost after resize");
+            context.runOnClient(mc->mc.getWindow().setWindowed(windowSize.get()[0],windowSize.get()[1]));
+            context.waitTicks(3);
             context.runOnClient(mc->{
                 var pos=mc.player.blockPosition().south(2);
                 for(int x=-1;x<=1;x++)for(int y=0;y<3;y++)mc.level.setBlock(pos.offset(x,y,0),Blocks.STONE.defaultBlockState(),3);
             });
-            context.waitTicks(3);context.takeScreenshot("player-outlines-glow-wall");
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-outline-wall")==0,"Custom outline visible through full wall");
+            context.runOnClient(mc->mc.player.setYRot(10));
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-wall-camera-moved")==0,"Camera movement revealed a hidden player");
+            context.runOnClient(mc->mc.player.setYRot(0));
+            context.runOnClient(mc->{
+                var pos=mc.player.blockPosition().south(2);
+                for(int x=-1;x<=1;x++)for(int y=1;y<3;y++)mc.level.setBlock(pos.offset(x,y,0),Blocks.AIR.defaultBlockState(),3);
+            });
+            context.waitTicks(3);int partial=outlinePixels(context,"player-outlines-outline-partial");
+            check(partial>10&&partial<exposed,"Partial cover did not clip outline: "+partial+" / "+exposed);
+            context.runOnClient(mc->{
+                var pos=mc.player.blockPosition().south(2);
+                for(int x=-1;x<=1;x++)for(int y=0;y<3;y++)mc.level.setBlock(pos.offset(x,y,0),Blocks.STONE.defaultBlockState(),3);
+                ((TestPlayer)target.get()).nativeGlow(true);
+            });
+            context.waitTicks(3);context.takeScreenshot("player-outlines-native-glow-wall");
+            context.runOnClient(mc->((TestPlayer)target.get()).nativeGlow(false));
+            context.waitTicks(3);check(outlinePixels(context,"player-outlines-outline-wall-after-glow")==0,"Expired native glow revealed custom outline through wall");
             context.runOnClient(mc->{
                 var player=target.get();PlayerOutlines.activate(new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.SHADER,0x55ff55,1));
                 check(!mc.shouldEntityAppearGlowing(player),"Shader forced glow");
@@ -112,6 +167,7 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
             });
         } finally {
             context.runOnClient(mc->{
+                mc.getWindow().setWindowed(windowSize.get()[0],windowSize.get()[1]);
                 try { PlayerOutlines.WHITELIST.remove(name);SylvyesPvPHud.PROFILES.updateActive(original.get()); }
                 catch(Exception e) { throw new RuntimeException(e); }
             });
