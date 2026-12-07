@@ -30,17 +30,20 @@ tasks.named('processGametestResources') {
     def predictionTests = providers.gradleProperty('shieldPredictionTests').isPresent() || providers.gradleProperty('shieldRegistrationTests').isPresent()
     def playerOutlineTests = providers.gradleProperty('playerOutlineTests').isPresent()
     def reachOutlineTests = providers.gradleProperty('reachOutlineTests').isPresent()
+    def itemHighlightTests = providers.gradleProperty('itemHighlightTests').isPresent()
     inputs.property('combatTests', combatTests)
     inputs.property('paperTests', paperTests)
     inputs.property('predictionTests', predictionTests)
     inputs.property('reachOutlineTests', reachOutlineTests)
     inputs.property('playerOutlineTests', playerOutlineTests)
+    inputs.property('itemHighlightTests', itemHighlightTests)
     filesMatching('fabric.mod.json') {
         filter { line ->
             def json = new groovy.json.JsonSlurper().parseText(line)
             json.entrypoints['fabric-client-gametest'] = json.entrypoints['fabric-client-gametest'].findAll {
                 paperTests ? it.endsWith('PaperShieldIntegrationTest') :
                     predictionTests ? it.endsWith('ShieldRegistrationSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') :
+                    itemHighlightTests ? it.endsWith('ItemHighlightSmokeTest') || it.endsWith('SurvivalItemsSmokeTest') || it.endsWith('PlayerOutlinesSmokeTest') :
                     playerOutlineTests ? it.endsWith('PlayerOutlinesSmokeTest') :
                     reachOutlineTests ? it.endsWith('ReachOutlinesSmokeTest') :
                     combatTests ? it.endsWith('HudSmokeTest') || it.endsWith('ShieldDamageSmokeTest') || it.endsWith('ShieldDurabilitySmokeTest') || it.endsWith('SustainedCombatSmokeTest') || it.endsWith('ShieldRegistrationSmokeTest') || it.endsWith('RepotSmokeTest') :

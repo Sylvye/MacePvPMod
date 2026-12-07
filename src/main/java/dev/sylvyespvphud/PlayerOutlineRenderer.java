@@ -57,8 +57,8 @@ public final class PlayerOutlineRenderer {
     public static void initialize() {}
     public static void beginFrame() {
         geometry.clear();captureColor = 0;
-        collecting = !failed && PlayerOutlines.config().enabled()
-                && PlayerOutlines.config().mode() == PlayerOutlineConfig.Mode.VANILLA_GLOW;
+        collecting = !failed && (ItemHighlights.collectingOutlines() || (PlayerOutlines.config().enabled()
+                && PlayerOutlines.config().mode() == PlayerOutlineConfig.Mode.VANILLA_GLOW));
     }
     public static int push(EntityRenderState state) {
         int previous = captureColor;

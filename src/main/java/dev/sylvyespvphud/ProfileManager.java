@@ -21,7 +21,7 @@ public final class ProfileManager {
     public enum Module {
         PITCH("pitch"), DAMAGE("damage"), ATTRIBUTE_SWAPS("attribute-swaps"),
         SURVIVAL("survival"), REACH_OUTLINES("reach-outlines"), VECTORS("vectors"),
-        PLAYER_TRACKER("player-tracker"), PLAYER_OUTLINES("player-outlines");
+        PLAYER_TRACKER("player-tracker"), PLAYER_OUTLINES("player-outlines"), ITEM_HIGHLIGHT("item-highlight");
 
         private final String commandName;
         Module(String commandName) { this.commandName = commandName; }
@@ -101,6 +101,7 @@ public final class ProfileManager {
             case VECTORS -> settings.vectors().enabled();
             case PLAYER_TRACKER -> settings.playerTracker().enabled();
             case PLAYER_OUTLINES -> settings.playerOutlines().enabled();
+            case ITEM_HIGHLIGHT -> settings.itemHighlight().enabled();
         };
     }
 
@@ -114,10 +115,12 @@ public final class ProfileManager {
             case REACH_OUTLINES -> new ProfileSettings(settings.pitch(), settings.damage(), settings.attributeSwaps(), settings.survival(), settings.hud(), withEnabled(settings.reachOutlines(), enabled), settings.vectors(), settings.playerTracker());
             case VECTORS -> new ProfileSettings(settings.pitch(), settings.damage(), settings.attributeSwaps(), settings.survival(), settings.hud(), settings.reachOutlines(), withEnabled(settings.vectors(), enabled), settings.playerTracker());
             case PLAYER_TRACKER -> new ProfileSettings(settings.pitch(), settings.damage(), settings.attributeSwaps(), settings.survival(), settings.hud(), settings.reachOutlines(), settings.vectors(), withEnabled(settings.playerTracker(), enabled));
-            case PLAYER_OUTLINES -> settings;
+            case PLAYER_OUTLINES, ITEM_HIGHLIGHT -> settings;
         };
         updateActive(changed.withPlayerOutlines(module == Module.PLAYER_OUTLINES
-                ? settings.playerOutlines().withEnabled(enabled) : settings.playerOutlines()));
+                ? settings.playerOutlines().withEnabled(enabled) : settings.playerOutlines())
+                .withItemHighlight(module == Module.ITEM_HIGHLIGHT
+                        ? settings.itemHighlight().withEnabled(enabled) : settings.itemHighlight()));
     }
 
     private static PitchConfig withEnabled(PitchConfig c, boolean value) { return new PitchConfig(c.schemaVersion(),value,c.width(),c.thickness(),c.color(),c.opacity(),c.targetPitch(),c.sensitivity(),c.maxDisplacement(),c.thirdPerson()); }

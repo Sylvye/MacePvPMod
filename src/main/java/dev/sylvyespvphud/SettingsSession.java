@@ -14,6 +14,8 @@ final class SettingsSession {
     private final VectorsConfig originalVectors;
     private final TrackerConfig originalTracker;
     private final PlayerOutlineConfig originalPlayerOutlines;
+    private final ItemHighlightConfig originalItemHighlight;
+    ItemHighlightConfig itemHighlight;
     PlayerOutlineConfig playerOutlines;
     PitchConfig pitch;
     DamageConfig damage;
@@ -26,6 +28,7 @@ final class SettingsSession {
     int repotPreviewState;
 
     SettingsSession() {
+        originalItemHighlight = itemHighlight = ItemHighlights.config();
         originalPlayerOutlines = playerOutlines = PlayerOutlines.config();
         originalPitch = pitch = SylvyesPvPHud.CONFIG.current();
         originalDamage = damage = SylvyesPvPHud.DAMAGE_CONFIG.current();
@@ -38,14 +41,14 @@ final class SettingsSession {
     }
 
     boolean dirty() {
-        return !playerOutlines.equals(originalPlayerOutlines) || !pitch.equals(originalPitch) || !damage.equals(originalDamage) || !swap.equals(originalSwap)
+        return !itemHighlight.equals(originalItemHighlight) || !playerOutlines.equals(originalPlayerOutlines) || !pitch.equals(originalPitch) || !damage.equals(originalDamage) || !swap.equals(originalSwap)
                 || !survival.equals(originalSurvival) || !hud.equals(originalHud) || !reach.equals(originalReach)
                 || !vectors.equals(originalVectors) || !tracker.equals(originalTracker);
     }
 
     String validation() {
         try {
-            playerOutlines.validated(); pitch.validated(); damage.validated(); swap.validated(); survival.validated(); hud.validated(); reach.validated(); vectors.validated(); tracker.validated();
+            itemHighlight.validated(); playerOutlines.validated(); pitch.validated(); damage.validated(); swap.validated(); survival.validated(); hud.validated(); reach.validated(); vectors.validated(); tracker.validated();
             String fall = DamageText.error(damage.fallTemplate(), false);
             if (!fall.isEmpty()) return "Damage Counter: " + fall;
             String hit = DamageText.error(damage.hitTemplate(), true);
@@ -64,7 +67,7 @@ final class SettingsSession {
     void apply() throws IOException {
         String error = validation();
         if (!error.isEmpty()) throw new IOException(error);
-        SylvyesPvPHud.PROFILES.updateActive(new ProfileSettings(pitch, damage, swap, survival, hud, reach, vectors, tracker, playerOutlines));
+        SylvyesPvPHud.PROFILES.updateActive(new ProfileSettings(pitch, damage, swap, survival, hud, reach, vectors, tracker, playerOutlines, itemHighlight));
     }
 
     void discard() {
@@ -80,6 +83,7 @@ final class SettingsSession {
             return (T)record.getClass().getDeclaredConstructor(types).newInstance(values);
         } catch(ReflectiveOperationException e){throw new IllegalStateException("Could not update "+field,e);}
     }
+    void itemHighlight(String field,Object value){itemHighlight=with(itemHighlight,field,value);}
     void playerOutlines(String field,Object value){playerOutlines=with(playerOutlines,field,value);}
     void pitch(String field,Object value){pitch=with(pitch,field,value);}
     void damage(String field,Object value){damage=with(damage,field,value);}
@@ -93,12 +97,14 @@ final class SettingsSession {
     void tracker(String field,Object value){tracker=with(tracker,field,value);}
 
     void resetAll() {
+        itemHighlight = ItemHighlightConfig.defaults();
         playerOutlines = PlayerOutlineConfig.defaults();
         pitch = PitchConfig.defaults(); damage = DamageConfig.defaults(); swap = AttributeSwapConfig.defaults();
         survival = SurvivalConfig.defaults(); hud = HudConfig.defaults(); reach = ReachOutlineConfig.defaults(); vectors = VectorsConfig.defaults(); tracker = TrackerConfig.defaults();
     }
 
     void toggle(int page) {
+        if (page == 10) itemHighlight = itemHighlight.withEnabled(!itemHighlight.enabled());
         if (page == 9) playerOutlines = playerOutlines.withEnabled(!playerOutlines.enabled());
         if (page == 1) pitch = new PitchConfig(1,!pitch.enabled(),pitch.width(),pitch.thickness(),pitch.color(),pitch.opacity(),pitch.targetPitch(),pitch.sensitivity(),pitch.maxDisplacement(),pitch.thirdPerson());
         if (page == 2) damage = copyDamage(!damage.enabled());
@@ -109,10 +115,10 @@ final class SettingsSession {
         if (page == 7) tracker = new TrackerConfig(4,!tracker.enabled(),tracker.radius(),tracker.opacity(),tracker.iconSize(),tracker.onlyWhenPlayerListHeld(),tracker.displayMode(),tracker.hideLocatorBar(),tracker.distanceScalingStrength(),tracker.showDistance(),tracker.hideDistantPlayers(),tracker.hideStartDistance(),tracker.maxVisiblePlayers(),tracker.placement(),tracker.nearFadeDistance());
     }
 
-    boolean enabled(int page) { return switch(page) { case 9 -> playerOutlines.enabled(); case 1 -> pitch.enabled(); case 2 -> damage.enabled(); case 3 -> swap.enabled(); case 4 -> survival.enabled(); case 5 -> reach.enabled(); case 6 -> vectors.enabled(); case 7 -> tracker.enabled(); default -> true; }; }
+    boolean enabled(int page) { return switch(page) { case 10 -> itemHighlight.enabled(); case 9 -> playerOutlines.enabled(); case 1 -> pitch.enabled(); case 2 -> damage.enabled(); case 3 -> swap.enabled(); case 4 -> survival.enabled(); case 5 -> reach.enabled(); case 6 -> vectors.enabled(); case 7 -> tracker.enabled(); default -> true; }; }
 
     void reset(int page) {
-        switch (page) { case 9 -> playerOutlines=PlayerOutlineConfig.defaults(); case 1 -> pitch=PitchConfig.defaults(); case 2 -> damage=DamageConfig.defaults(); case 3 -> swap=AttributeSwapConfig.defaults(); case 4 -> survival=SurvivalConfig.defaults(); case 5 -> reach=ReachOutlineConfig.defaults(); case 6 -> vectors=VectorsConfig.defaults(); case 7 -> tracker=TrackerConfig.defaults(); case 8 -> hud=HudConfig.defaults(); default -> {} }
+        switch (page) { case 10 -> itemHighlight=ItemHighlightConfig.defaults(); case 9 -> playerOutlines=PlayerOutlineConfig.defaults(); case 1 -> pitch=PitchConfig.defaults(); case 2 -> damage=DamageConfig.defaults(); case 3 -> swap=AttributeSwapConfig.defaults(); case 4 -> survival=SurvivalConfig.defaults(); case 5 -> reach=ReachOutlineConfig.defaults(); case 6 -> vectors=VectorsConfig.defaults(); case 7 -> tracker=TrackerConfig.defaults(); case 8 -> hud=HudConfig.defaults(); default -> {} }
     }
 
     private DamageConfig copyDamage(boolean enabled) { return copyDamage(damage,enabled); }

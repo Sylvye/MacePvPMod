@@ -40,6 +40,14 @@ Use `/playeroutline add <username>`, `/playeroutline remove <username>`, or `/pl
 
 The whitelist saves immediately to `config/sylvyespvphud-player-outlines-whitelist.json` and is shared by all profiles. Switching, resetting, importing, and sharing profiles preserves it. Appearance changes follow the normal settings Apply/Cancel workflow and can be toggled using `/hudprofile player-outlines on|off`. Stored names refresh when a whitelisted UUID appears in the player list.
 
+### Item Highlight
+
+Open **Item Highlight → Items** to choose loot priorities. Each row has a color swatch and independent **Dropped** and **Inventory** switches (shown as **Drop** / **Inv** on compact layouts). **Add items** uses the shared searchable item selector. The color picker supports click-and-drag selection, hex input, presets, and a palette of colors already used in your list. All changes belong to the current profile and take effect with **Apply**.
+
+**Dropped** controls visual scale (0.5–4×; default 1.5×) and colored outlines. Outlines respect walls and retain native glowing-effect priority. Only entries with Dropped enabled receive either effect. **Inventory** colors occupied slots in player and container screens, with 0–100% intensity (default 30%); the gameplay HUD hotbar is unchanged.
+
+Defaults highlight elytra in gold, mace in purple, and TNT minecarts/crystals/obsidian/anchors in blue in both locations. Netherite equipment is blue and inventory-only. Wind charges, ender pearls, and golden apples are green and inventory-only; enchanted golden apples are gold and inventory-only. Toggle the whole module with `/hudprofile item-highlight on|off`.
+
 ### HUD Studio
 
 Select an element to see a centered appearance sample, then choose **Edit position & size**. The layout editor shows a scaled view of the whole screen with the other elements muted for context. Drag the selected text or bar to move it, drag its bottom-right handle to resize it, use arrow keys to nudge it, or use the synchronized position and size sliders. The pitch bar uses width and thickness controls; color and opacity remain on the Studio page.

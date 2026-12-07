@@ -10,20 +10,27 @@ import net.minecraft.network.chat.Component;
 
 /** Complete settings workspace; module pages edit one shared draft directly. */
 public final class SettingsScreen extends Screen {
-    private static final String[] PAGES={"Overview","Pitch Bar","Damage","Attribute Swaps","Survival","Reach Outlines","Vectors","Player Tracker","HUD Studio","Player Outlines"};
+    private static final String[] PAGES={"Overview","Pitch Bar","Damage","Attribute Swaps","Survival","Reach Outlines","Vectors","Player Tracker","HUD Studio","Player Outlines","Item Highlight"};
+    private static final int[] SIDEBAR_ORDER={0,1,2,3,4,5,6,7,9,10,8};
     private static final String[] HUD={"Pitch bar","Fall distance","Hit damage","Retotem","Healing","Attribute swap","Velocity","Damage total","Repot warning","Shield total"};
     private final Screen parent;private SettingsSession draft;private final boolean[] expanded=new boolean[28];private int page,tab,hudElement,sidebar,contentX,contentW;private String error="";private Button apply;
+    private String itemQuery=""; private double itemScroll; private ItemHighlightList itemList;
     public SettingsScreen(Screen parent){this(parent,0);}
     SettingsScreen(Screen parent,int page){super(Component.translatable("sylvyespvphud.settings.title"));this.parent=parent;this.page=page;draft=new SettingsSession();}
 
     protected void init(){sidebar=Math.min(168,Math.max(118,width/3));contentX=sidebar+14;contentW=Math.max(170,width-contentX-14);buildSidebar();var rows=LinearLayout.vertical().spacing(6);
-        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case 7->tracker(rows);case 8->hud(rows);case 9->playerOutlines(rows);}
-        var scroll=new ScrollableLayout(minecraft,rows,Math.max(42,height-94));scroll.setMinWidth(contentW);scroll.arrangeElements();scroll.setX(contentX);scroll.setY(44);scroll.visitWidgets(this::addRenderableWidget);
+        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case 7->tracker(rows);case 8->hud(rows);case 9->playerOutlines(rows);case 10->itemHighlight(rows);}
+        if(page==10&&tab==0){
+            // The item list owns scrolling; an outer scroll area would consume its wheel events.
+            rows.arrangeElements();rows.setX(contentX);rows.setY(44);rows.visitWidgets(this::addRenderableWidget);
+        } else {
+            var scroll=new ScrollableLayout(minecraft,rows,Math.max(42,height-94));scroll.setMinWidth(contentW);scroll.arrangeElements();scroll.setX(contentX);scroll.setY(44);scroll.visitWidgets(this::addRenderableWidget);
+        }
         int w=84,x=width-14;apply=addRenderableWidget(Button.builder(Component.translatable("sylvyespvphud.settings.apply"),b->apply()).bounds(x-w*2-6,height-27,w,20).build());apply.active=draft.dirty()&&draft.validation().isEmpty();addRenderableWidget(Button.builder(Component.translatable("sylvyespvphud.settings.cancel"),b->closeRequested()).bounds(x-w,height-27,w,20).build());}
 
     private void buildSidebar(){
         var rows=LinearLayout.vertical().spacing(1);
-        for(int i=0;i<PAGES.length;i++){
+        for(int i:SIDEBAR_ORDER){
             int n=i;boolean module=i>0&&i!=8;var line=LinearLayout.horizontal().spacing(2);
             line.addChild(button((page==i?"› ":"")+PAGES[i],sidebar-20-(module?38:0),b->{page=n;tab=0;rebuildWidgets();}));
             if(module)line.addChild(button(draft.enabled(i)?"✓":"—",36,b->{draft.toggle(n);rebuildWidgets();}));
@@ -33,6 +40,52 @@ public final class SettingsScreen extends Screen {
         scroll.arrangeElements();scroll.setX(8);scroll.setY(40);scroll.visitWidgets(this::addRenderableWidget);
     }
     private void overview(LinearLayout r){title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");card(r,"ACTIVE PROFILE");row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());card(r,"MODULE STATUS");for(int i=1;i<PAGES.length;i++){if(i==8)continue;int n=i;row(r,PAGES[i],draft.enabled(i)?"Enabled":"Disabled",button(draft.enabled(i)?"On":"Off",54,b->{draft.toggle(n);rebuildWidgets();}),true);}card(r,"WORKSPACE");note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));}
+
+    private void itemHighlight(LinearLayout r) {
+        var c=draft.itemHighlight;
+        if(tab!=0)row(r,"Item Highlight",null,button(c.enabled()?"On":"Off",58,b->{draft.toggle(10);rebuildWidgets();}),true);
+        var navigation=LinearLayout.horizontal().spacing(3);
+        String[] names={"Items","Dropped","Inventory"};
+        for(int i=0;i<names.length;i++){int n=i;var b=button(names[i],(contentW-6)/3,x->{tab=n;rebuildWidgets();});b.active=i!=tab;navigation.addChild(b);}
+        r.addChild(navigation);
+        if(tab==0) {
+            var tools=LinearLayout.horizontal().spacing(4);
+            var search=new EditBox(font,0,0,Math.max(40,contentW-130),20,Component.literal("Search highlighted items"));
+            search.setHint(Component.literal("Search items…"));search.setValue(itemQuery);tools.addChild(search);
+            tools.addChild(button("Add items",80,b->minecraft.gui.setScreen(new ItemSelectorScreen(this,"Choose highlighted items",
+                    draft.itemHighlight.entries().stream().map(ItemHighlightEntry::rule).toList(),
+                    ItemHighlightConfig.defaultEntries().stream().map(ItemHighlightEntry::rule).toList(),selected->{
+                        var previous=new java.util.HashMap<SurvivalItemRule,ItemHighlightEntry>();
+                        for(var entry:draft.itemHighlight.entries())previous.put(entry.rule(),entry);
+                        draft.itemHighlight("entries",selected.stream().map(rule->previous.getOrDefault(rule,
+                                new ItemHighlightEntry(rule,ItemHighlightConfig.BLUE,true,true))).toList());
+                    }))));
+            tools.addChild(button("Reset",42,b->confirm("Reset Item Highlight?",()->{draft.reset(10);rebuildWidgets();})));
+            r.addChild(tools);r.arrangeElements();
+            itemList=new ItemHighlightList(minecraft,contentW,Math.max(40,height-94-r.getHeight()-6),
+                    ()->draft.itemHighlight.entries(),entries->{draft.itemHighlight("entries",entries);if(apply!=null)apply.active=draft.dirty()&&draft.validation().isEmpty();},
+                    entry->minecraft.gui.setScreen(new ColorPickerScreen(this,entry.color(),
+                            draft.itemHighlight.entries().stream().map(ItemHighlightEntry::color).distinct().toList(),color->{
+                        draft.itemHighlight("entries",draft.itemHighlight.entries().stream().map(e->e.rule().equals(entry.rule())?e.withColor(color):e).toList());
+                    })));
+            itemList.filter(itemQuery);itemList.scrollAmount(itemScroll);r.addChild(itemList);
+            search.setResponder(value->{itemQuery=value;itemList.filter(value);});
+            return;
+        } else if(tab==1) {
+            card(r,"DROPPED ITEMS");
+            toggle(r,"Dropped items",null,c.droppedEnabled(),v->draft.itemHighlight("droppedEnabled",v),c.enabled());
+            slider(r,"Visual scale","Applies to items with Dropped on.",c.droppedScale(),.5,4,.1,v->draft.itemHighlight("droppedScale",v),c.enabled()&&c.droppedEnabled());
+            toggle(r,"Shader outline","Uses each item's color; respects walls.",c.droppedOutline(),v->draft.itemHighlight("droppedOutline",v),c.enabled()&&c.droppedEnabled());
+        } else {
+            card(r,"INVENTORY ITEMS");
+            toggle(r,"Slot backgrounds",null,c.inventoryEnabled(),v->draft.itemHighlight("inventoryEnabled",v),c.enabled());
+            slider(r,"Intensity","Background opacity in inventory screens.",c.intensity()*100,0,100,1,v->draft.itemHighlight("intensity",v/100),c.enabled()&&c.inventoryEnabled());
+        }
+        reset(r);
+    }
+    @Override protected void rebuildWidgets(){rememberItemScroll();itemList=null;super.rebuildWidgets();}
+    @Override public void removed(){rememberItemScroll();super.removed();}
+    private void rememberItemScroll(){if(itemList!=null)itemScroll=itemList.scrollAmount();}
 
     private void playerOutlines(LinearLayout r){
         var c=draft.playerOutlines;
