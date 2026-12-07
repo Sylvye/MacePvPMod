@@ -15,6 +15,15 @@ import static dev.sylvyespvphud.ShieldDamageSmokeTest.*;
 
 /** Positive outcome registration and, equally importantly, absence of false registrations. */
 public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
+    private static void developerNotice(String label){
+        check(DamageHud.visibleHit().isEmpty(),"Status-only outcomes must not enter the normal hit HUD: "+label);
+        check(ShieldDebug.feedback().isEmpty(),"Outcome notices are disabled by default");
+        var config=SylvyesPvPHud.DAMAGE_CONFIG.current();String tracker=ShieldDamageHud.trackerText(config);
+        ShieldDebug.developer(true);
+        check(ShieldDebug.feedback().contains(label),"Developer overlay must explain the outcome: "+label);
+        check(DamageHud.visibleHit().isEmpty()&&ShieldDamageHud.trackerText(config).equals(tracker),"Developer mode cannot change normal HUD values");
+        ShieldDebug.developer(false);check(ShieldDebug.feedback().isEmpty(),"Disabling developer mode immediately hides the notice");
+    }
     static void basic(ClientGameTestContext context){
         var original=new AtomicReference<DamageConfig>();
         try(var world=context.worldBuilder().create()){
@@ -29,15 +38,20 @@ public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
                         check(DamageHud.visibleHit().isEmpty(),"A carried shield cannot produce immediate shield feedback");
                         near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"A carried shield cannot change totals");
                         clock.advance(delay);target.setHealth(14);health(mc,target);
-                        check(DamageHud.visibleHit().equals("Hit landed"),"Owned damage event must immediately identify landed hit");
+                        developerNotice("Hit landed");
                         clock.settle(mc);near(6,CumulativeDamageTracker.total(target.getUUID()),"Landed hit contributes health damage once");
+                        check(DamageHud.visibleHit().contains("6.0"),"Numeric health damage stays visible without developer mode");
                         near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Landed hit with offhand shield has no shield cost");
                         check(!ShieldDamageHud.hitVisible(),"Health outcome cannot leave a shield display");
 
                         configure(mc,calculated,true);fresh(target);target.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);sent(mc,target);
                         clock.advance(delay);check(DamageHud.visibleHit().isEmpty(),"Raised shield without impact evidence is still unconfirmed");
-                        sound(mc,target);check(DamageHud.visibleHit().equals("Blocked"),"Block evidence produces immediate outcome before amount settles");
+                        sound(mc,target);developerNotice("Hit blocked");
+                        check(ShieldDamageHud.trackerText(SylvyesPvPHud.DAMAGE_CONFIG.current()).isEmpty(),"Unquantified shield tracker cannot display a placeholder zero");
                         clock.settle(mc);near(7,ShieldDamageHud.TRACKER.total(target.getUUID()),"Saved vanilla block estimate");
+                        check(DamageHud.visibleHit().contains("~7.0"),"Numeric shield estimate stays visible without developer mode");
+                        String numeric=DamageHud.visibleHit();ShieldDebug.developer(true);ShieldDebug.developer(false);
+                        check(DamageHud.visibleHit().equals(numeric),"Developer toggles must preserve numeric damage");
                         near(0,CumulativeDamageTracker.total(target.getUUID()),"Full block never contributes health damage");
                     }
                     configure(mc,true,true);fresh(target);target.setYHeadRot(0);sent(mc,target);clock.settle(mc);
@@ -49,13 +63,14 @@ public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
                     near(6,CumulativeDamageTracker.total(target.getUUID()),"Adjacent landed hit is not swallowed by block receipt");
                     check(!ShieldDamageHud.hitVisible(),"Later landed hit selects health display");
 
-                    configure(mc,true,true);fresh(target);target.setItemSlot(EquipmentSlot.OFFHAND,shield(.5f));sent(mc,target);sound(mc,target);target.setHealth(17);health(mc,target);clock.settle(mc);
+                    configure(mc,true,true);fresh(target);target.setItemSlot(EquipmentSlot.OFFHAND,shield(.5f));sent(mc,target);sound(mc,target);target.setHealth(17);health(mc,target);developerNotice("Partially blocked");clock.settle(mc);
                     near(3,CumulativeDamageTracker.total(target.getUUID()),"Confirmed partial block applies reduced health damage once");
                     near(4,ShieldDamageHud.TRACKER.total(target.getUUID()),"Confirmed partial block contributes shield cost once");
+                    check(DamageHud.visibleHit().contains("3.0")&&ShieldDamageHud.trackerText(SylvyesPvPHud.DAMAGE_CONFIG.current()).contains("4.0"),"Partial block keeps both numerical HUD channels");
 
                     configure(mc,true,true);fresh(target);mc.player.fallDistance=3;sent(mc,target);
                     mc.getConnection().handleDamageEvent(new ClientboundDamageEventPacket(target,mc.player.damageSources().playerAttack(mc.player)));clock.settle(mc);
-                    check(DamageHud.visibleHit().equals("Hit landed"),"Server ordinary-melee classification cannot inherit a client smash amount");
+                    developerNotice("Hit landed");
                     near(0,CumulativeDamageTracker.total(target.getUUID()),"Contradicting damage type withholds amount, not outcome");
 
                     configure(mc,true,true);fresh(target);fresh(other);other.setPos(target.position());sent(mc,target);sent(mc,other);sound(mc,target);
@@ -87,9 +102,12 @@ public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
 
                     configure(mc,true,true);fresh(target);mc.player.fallDistance=8;CombatTestClock.charge(mc);double smash=MaceDamageCalculator.atAttack(mc.player,target);
                     mc.gameMode.attack(mc.player,target);clock.advance(50);mc.player.fallDistance=0;sent(mc,target);sound(mc,target);
-                    check(DamageHud.visibleHit().equals("Blocked"),"Ambiguous amount must not suppress known block outcome");clock.settle(mc);
-                    check(DamageHud.visibleHit().equals("Blocked"),"Different pending estimates cannot invent a damage amount");
+                    // The newest swing remains unconfirmed; an older block cannot replace its developer notice.
+                    developerNotice("Unconfirmed");clock.settle(mc);
+                    developerNotice("Unconfirmed");
                     near(0,ShieldDamageHud.TRACKER.total(target.getUUID()),"Ambiguous calculation does not change numerical totals");check(smash>6,"Smash fixture must differ materially");
+                    for(int i=0;i<25;i++)clock.tick(mc);
+                    check(DamageHud.visibleHit().isEmpty()&&ShieldDamageHud.trackerText(SylvyesPvPHud.DAMAGE_CONFIG.current()).isEmpty(),"Unresolved outcome cannot leak a placeholder after the hit deadline");
 
                     configure(mc,true,true);fresh(target);sent(mc,target);clock.settle(mc);clock.advance(7000);sound(mc,target);health(mc,target);clock.settle(mc);
                     check(DamageHud.visibleHit().isEmpty(),"Expired attempts cannot be revived by unrelated late packets");
@@ -98,15 +116,16 @@ public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
                     mc.level.removeEntity(target.getId(),Entity.RemovalReason.DISCARDED);mc.level.removeEntity(other.getId(),Entity.RemovalReason.DISCARDED);
                 }
             });
-        } finally {context.runOnClient(mc->{CombatTestClock.reset(mc);if(original.get()!=null)SylvyesPvPHud.DAMAGE_CONFIG.activate(original.get());});}
+        } finally {context.runOnClient(mc->{ShieldDebug.developer(false);CombatTestClock.reset(mc);if(original.get()!=null)SylvyesPvPHud.DAMAGE_CONFIG.activate(original.get());});}
     }
     @Override public void runTest(ClientGameTestContext context){
         var original=context.computeOnClient(mc->SylvyesPvPHud.DAMAGE_CONFIG.current());
+        var clock=new AtomicReference<CombatTestClock>();
         try(var world=context.worldBuilder().create()){
             world.getConnection().waitForChunksRender();
             var target=new AtomicReference<Target>();
             context.runOnClient(mc->{
-                configure(mc,true,true);var t=new Target(mc.level);t.setId(2000094);t.setPos(mc.player.position().add(0,0,2));mc.level.addEntity(t);fresh(t);target.set(t);
+                configure(mc,true,true);clock.set(new CombatTestClock());var t=new Target(mc.level);t.setId(2000094);t.setPos(mc.player.position().add(0,0,2));mc.level.addEntity(t);fresh(t);target.set(t);
                 sent(mc,t);check(DamageHud.visibleHit().isEmpty(),"Idle shield must remain silent in actual sending frame");
                 ShieldDebug.developer(true);check(ShieldDebug.feedback().contains("Unconfirmed"),"Developer feedback explains an unresolved attempt");
                 check(DamageHud.visibleHit().isEmpty(),"Developer feedback cannot become combat damage");
@@ -114,13 +133,21 @@ public final class ShieldRegistrationSmokeTest implements FabricClientGameTest {
             context.waitTick();context.takeScreenshot("shield-idle-unconfirmed-developer");
             context.runOnClient(mc->{ShieldDebug.developer(false);check(ShieldDebug.feedback().isEmpty(),"Developer mode turns off");});
             context.waitTick();context.takeScreenshot("shield-idle-no-false-damage");
-            context.runOnClient(mc->{sound(mc,target.get());check(DamageHud.visibleHit().equals("Blocked"),"Actual evidence produces visible block");});
-            context.waitTick();context.takeScreenshot("shield-confirmed-block");
+            context.runOnClient(mc->{sound(mc,target.get());developerNotice("Hit blocked");});
+            context.waitTick();context.takeScreenshot("shield-block-no-normal-notice");
+            context.runOnClient(mc->ShieldDebug.developer(true));
+            context.waitTick();context.takeScreenshot("shield-block-developer-notice");
+            context.runOnClient(mc->{ShieldDebug.developer(false);clock.get().settle(mc);check(DamageHud.visibleHit().contains("~7.0"),"Settled block estimate renders normally");});
+            context.waitTick();context.takeScreenshot("shield-block-numeric-normal");
             context.runOnClient(mc->{
                 configure(mc,true,true);fresh(target.get());sent(mc,target.get());health(mc,target.get());
-                check(DamageHud.visibleHit().equals("Hit landed"),"Actual damage event produces visible health outcome");
+                developerNotice("Hit landed");
             });
-            context.waitTick();context.takeScreenshot("shield-carried-hit-landed");
-        } finally {context.runOnClient(mc->{ShieldDebug.developer(false);CombatTestClock.reset(mc);SylvyesPvPHud.DAMAGE_CONFIG.activate(original);});}
+            context.waitTick();context.takeScreenshot("shield-landed-no-normal-notice");
+            context.runOnClient(mc->ShieldDebug.developer(true));
+            context.waitTick();context.takeScreenshot("shield-landed-developer-notice");
+            context.runOnClient(mc->{ShieldDebug.developer(false);clock.get().settle(mc);check(DamageHud.visibleHit().contains("~6.0"),"Settled health estimate renders normally");});
+            context.waitTick();context.takeScreenshot("shield-landed-numeric-normal");
+        } finally {context.runOnClient(mc->{if(clock.get()!=null)clock.get().close();ShieldDebug.developer(false);CombatTestClock.reset(mc);SylvyesPvPHud.DAMAGE_CONFIG.activate(original);});}
     }
 }

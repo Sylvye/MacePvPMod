@@ -1,5 +1,5 @@
 plugins { id 'net.fabricmc.fabric-loom' version '1.17.20' }
-version = '1.2.16-shield-registration.1'
+version = '1.2.16-shield-registration.2'
 group = 'dev.sylvyespvphud'
 repositories { mavenCentral(); maven { url = 'https://maven.terraformersmc.com/releases/' } }
 dependencies {

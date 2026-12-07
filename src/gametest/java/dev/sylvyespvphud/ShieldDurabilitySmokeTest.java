@@ -66,6 +66,7 @@ public final class ShieldDurabilitySmokeTest implements FabricClientGameTest {
                     }
                     configure(mc,true,true);fresh(t);t.getOffhandItem().set(DataComponents.UNBREAKABLE,net.minecraft.util.Unit.INSTANCE);sent(mc,t);sound(mc,t);clock.settle(mc);
                     check(ShieldDamageHud.hitVisible(),"Confirmed zero-cost block stays visible");near(0,DamageHud.visibleHitAmount(),"Known unbreakable shield costs zero");
+                    check(DamageHud.visibleHit().contains("0.0")&&ShieldDamageHud.trackerText(SylvyesPvPHud.DAMAGE_CONFIG.current()).contains("0.0"),"A quantified zero-cost block remains visible in both normal shield outputs");
                     configure(mc,true,true);fresh(t);t.getOffhandItem().remove(DataComponents.BLOCKS_ATTACKS);t.getOffhandItem().remove(DataComponents.MAX_DAMAGE);t.getOffhandItem().remove(DataComponents.DAMAGE);
                     sent(mc,t);check(DamageHud.visibleHit().isEmpty(),"Missing item components do not prove a block");sound(mc,t);clock.settle(mc);
                     check(ShieldDamageHud.TRACKER.total(t.getUUID())>0&&DamageHud.visibleHit().contains("~"),"A proved block can estimate hidden durability using shield identity");

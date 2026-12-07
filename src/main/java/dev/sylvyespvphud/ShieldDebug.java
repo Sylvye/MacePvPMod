@@ -26,7 +26,11 @@ public final class ShieldDebug {
         event("attempt",attack.sequence,"target="+attack.target.getId()+", weapon="+attack.type+", raw="+raw+", blocking="+attack.shields.stream().anyMatch(ShieldDamageCalculator.Snapshot::active)+"; "+why);
     }
     static void outcome(CombatAttempt attack,String kind,String why){
-        if(attack.sequence>=lastAttack){lastAttack=attack.sequence;decision=kind+": "+why;}
+        if(attack.sequence>=lastAttack){
+            lastAttack=attack.sequence;
+            String label=switch(kind){case "BLOCKED"->"Hit blocked";case "LANDED"->"Hit landed";case "PARTIAL"->"Partially blocked";default->kind;};
+            decision=label+": "+why;
+        }
         event("outcome",attack.sequence,kind+": "+why);
     }
     static void observation(String kind,String detail){event(kind,lastAttack,detail);}

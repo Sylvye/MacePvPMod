@@ -6,6 +6,28 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ShieldDamageTotalsTest {
     private final UUID first=UUID.randomUUID(),second=UUID.randomUUID();
+    @Test void unknownReservationIsSilentUntilQuantifiedIncludingDuringFade() {
+        var totals=new ShieldDamageTotals(2);
+        totals.reserve(first,"First",10,1,false);
+        for(int i=0;i<4;i++){
+            assertEquals("",totals.visible("{damage}"));assertEquals(0,totals.opacity());totals.tick();
+        }
+        Object receipt=totals.reserve(first,"First",10,2,false);
+        totals.adjust(first,receipt,0,0);
+        assertEquals("0.0",totals.visible("{damage}"));assertEquals(1,totals.opacity());
+    }
+    @Test void reservationsKeepExistingQuantifiedTotalsAndOriginalDeadlines() {
+        var totals=new ShieldDamageTotals(0);
+        totals.record(first,"First",7,10,3,false,true);
+        Object receipt=totals.reserve(first,"First",10,3,false);
+        assertEquals("~7.0",totals.visible("{damage}"));
+        totals.tick();totals.tick();totals.adjust(first,receipt,5,0);
+        assertEquals("~12.0",totals.visible("{damage}"));
+        totals.tick();assertEquals("",totals.visible("{damage}"));
+        totals.adjust(first,receipt,2,0);assertEquals("",totals.visible("{damage}"));
+        totals.reserve(second,"Second",10,3,false);assertEquals("",totals.visible("{damage}"));
+        totals.adjust(first,receipt,1,0);assertEquals("",totals.visible("{damage}"));
+    }
     @Test void estimatesBecomeMeasuredWithoutChangingDeadlines() {
         var totals=new ShieldDamageTotals(0);
         Object receipt=totals.record(first,"First",18,3,3,false,true);

@@ -98,14 +98,14 @@ final class ShieldDamageHud {
         if(!c.enabled()||!r.attack.type.enabled(c))return;
         if(r.block()&&c.shieldTrackerEnabled()&&r.attack.target instanceof Player&&r.trackerReceipt==null){
             visibleTracker=r;trackerTicks=(c.trackerHudAlwaysVisible()?c.trackerSeconds():c.trackerHudSeconds())*20;
-            r.trackerReceipt=TRACKER.record(r.attack.target.getUUID(),r.attack.target.getName().getString(),0,c.trackerSeconds()*20,c.trackerHudSeconds()*20,c.trackerHudAlwaysVisible(),false);
+            r.trackerReceipt=TRACKER.reserve(r.attack.target.getUUID(),r.attack.target.getName().getString(),c.trackerSeconds()*20,c.trackerHudSeconds()*20,c.trackerHudAlwaysVisible());
         }
         if(r.kind!=Kind.BLOCKED){
             DamageHud.showOutcome(r.attack,r.kind==Kind.PARTIAL?"Partially blocked":"Hit landed",r.received);return;
         }
         if(c.hitEnabled()&&c.hitShieldEnabled()&&DamageHud.allowDisplay(r.attack.sequence)){
             visibleHit=r;hitTicks=c.hitSeconds()*20;DamageHud.clearHealthDisplay();
-            if(r.hitReceipt==null)r.hitReceipt=HITS.record(r.attack.target.getUUID(),r.attack.target.getName().getString(),0,hitTicks,hitTicks,false,false);
+            if(r.hitReceipt==null)r.hitReceipt=HITS.reserve(r.attack.target.getUUID(),r.attack.target.getName().getString(),hitTicks,hitTicks,false);
         }
         DamageHud.resetConfirmedFall(r.attack);
     }
@@ -294,9 +294,9 @@ final class ShieldDamageHud {
     }
     static boolean hitVisible(){return visibleHit!=null&&hitTicks>0&&visibleHit.kind==Kind.BLOCKED;}
     static double hitAmount(){return hitVisible()&&visibleHit.numeric?HITS.amount():Double.NaN;}
-    static String hitText(DamageConfig c){return hitVisible()?(visibleHit.numeric?DamageText.format(c.hitShieldTemplate(),visibleHit.attack.blocks,HITS.amount(),HITS.estimated()):"Blocked"):"";}
-    static String trackerText(DamageConfig c){return visibleTracker!=null&&trackerTicks>0&&!visibleTracker.numeric?visibleTracker.attack.target.getName().getString()+": "+(visibleTracker.kind==Kind.PARTIAL?"Partially blocked":"Blocked"):TRACKER.visible(c.shieldTrackerTemplate());}
-    static double trackerOpacity(){return visibleTracker!=null&&trackerTicks>0&&!visibleTracker.numeric?1:TRACKER.opacity();}
+    static String hitText(DamageConfig c){return hitVisible()&&visibleHit.numeric?DamageText.format(c.hitShieldTemplate(),visibleHit.attack.blocks,HITS.amount(),HITS.estimated()):"";}
+    static String trackerText(DamageConfig c){return TRACKER.visible(c.shieldTrackerTemplate());}
+    static double trackerOpacity(){return TRACKER.opacity();}
     static void resetTracker(){TRACKER.resetAll();visibleTracker=null;trackerTicks=0;}
     static void reset(){contacts.clear();receipts.clear();shields.clear();contestedUntil.clear();sounds.clear();healthPackets.clear();TRACKER.resetAll();HITS.resetAll();visibleHit=visibleTracker=null;hitTicks=trackerTicks=0;}
 }
