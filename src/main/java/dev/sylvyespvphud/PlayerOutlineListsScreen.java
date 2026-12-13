@@ -2,25 +2,28 @@ package dev.sylvyespvphud;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
-import java.util.function.IntSupplier;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.renderer.PlayerSkinRenderCache;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 final class PlayerOutlineListsScreen extends Screen {
     private final Screen parent;
-    private final IntSupplier defaultColor;
     private UUID selected;
     private String listName = "", username = "", status = "";
 
-    PlayerOutlineListsScreen(Screen parent, IntSupplier defaultColor) {
+    PlayerOutlineListsScreen(Screen parent) {
         super(Component.literal("Player lists"));
         this.parent = parent;
-        this.defaultColor = defaultColor;
     }
 
     @Override protected void init() {
@@ -44,36 +47,65 @@ final class PlayerOutlineListsScreen extends Screen {
         fields(rows, w, "New list name", listName, PlayerOutlineWhitelist.MAX_LIST_NAME, value -> listName = value,
                 "Create list", b -> createList());
         for (var list : PlayerOutlines.WHITELIST.lists()) {
-            Component label = swatch(list.displayColor(defaultColor.getAsInt()),
+            Component label = swatch(list.color(),
                     list.name() + " (" + list.players().size() + ")");
             rows.addChild(button(label, w, b -> select(list, "")));
         }
     }
 
     private void detail(LinearLayout rows, int w, PlayerOutlineWhitelist.PlayerList list) {
-        int color = list.displayColor(defaultColor.getAsInt());
-        if (list.id().equals(PlayerOutlineWhitelist.DEFAULT_LIST)) {
-            rows.addChild(new StringWidget(swatch(color, "Default list color comes from your profile"), font));
-        } else {
-            fields(rows, w, "List name", listName, PlayerOutlineWhitelist.MAX_LIST_NAME, value -> listName = value,
-                    "Rename", b -> save(() -> PlayerOutlines.WHITELIST.rename(list.id(), listName), "List renamed."));
-            var actions = LinearLayout.horizontal().spacing(4);
-            actions.addChild(button(swatch(color, "Color " + String.format("#%06X", color)), w - 92,
-                    b -> minecraft.gui.setScreen(new ColorPickerScreen(this, color, value ->
-                            save(() -> PlayerOutlines.WHITELIST.recolor(list.id(), value), "Color saved.")))));
-            actions.addChild(button(Component.literal("Delete list"), 88, b -> confirmDelete(list)));
-            rows.addChild(actions);
-        }
+        int color = list.color();
+        fields(rows, w, "List name", listName, PlayerOutlineWhitelist.MAX_LIST_NAME, value -> listName = value,
+                "Rename", b -> save(() -> PlayerOutlines.WHITELIST.rename(list.id(), listName), "List renamed."));
+        var actions = LinearLayout.horizontal().spacing(4);
+        actions.addChild(button(swatch(color, "Color " + String.format("#%06X", color)), w - 92,
+                b -> minecraft.gui.setScreen(new ColorPickerScreen(this, color, value ->
+                        save(() -> PlayerOutlines.WHITELIST.recolor(list.id(), value), "Color saved.")))));
+        actions.addChild(button(Component.literal("Delete list"), 88, b -> confirmDelete(list)));
+        rows.addChild(actions);
         fields(rows, w, "Java username", username, 16, value -> username = value,
                 "Add player", b -> PlayerOutlines.add(username, list.id(), this::feedback));
         if (list.players().isEmpty()) rows.addChild(new StringWidget(Component.literal("This list is empty."), font));
         for (var entry : list.players()) {
             var line = LinearLayout.horizontal().spacing(4);
-            line.addChild(new StringWidget(w - 92, 20, Component.literal(entry.name()), font));
+            line.addChild(new MemberHead(entry));
+            line.addChild(new StringWidget(w - 112, 20, Component.literal(entry.name()), font));
             line.addChild(button(Component.literal("Remove"), 88, b -> save(
                     () -> PlayerOutlines.WHITELIST.remove(list.id(), entry.uuid()), "Removed " + entry.name() + ".")));
             rows.addChild(line);
         }
+    }
+
+    final class MemberHead extends AbstractWidget {
+        private final UUID playerId;
+        private final ResolvableProfile profile;
+        private final PlayerSkin fallback;
+
+        MemberHead(PlayerOutlineWhitelist.Entry entry) {
+            super(0, 0, 16, 20, Component.literal(entry.name()));
+            playerId = entry.uuid();
+            profile = ResolvableProfile.createUnresolved(playerId);
+            fallback = DefaultPlayerSkin.get(playerId);
+            active = false;
+        }
+
+        @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+            int x = getX(), y = getY() + 2;
+            if (!g.containsPointInScissor(x + 8, y) && !g.containsPointInScissor(x + 8, y + 15)) return;
+            var connection = minecraft.getConnection();
+            var info = connection == null ? null : connection.getPlayerInfo(playerId);
+            if (info != null) {
+                PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, y, 16);
+                return;
+            }
+            var lookup = minecraft.playerSkinRenderCache().lookup(profile);
+            var skin = lookup.state() == Future.State.SUCCESS
+                    ? lookup.resultNow().map(PlayerSkinRenderCache.RenderInfo::playerSkin).orElse(fallback)
+                    : fallback;
+            PlayerFaceExtractor.extractRenderState(g, skin, x, y, 16);
+        }
+
+        @Override protected void updateWidgetNarration(NarrationElementOutput output) {}
     }
 
     private void fields(LinearLayout rows, int w, String label, String value, int maxLength,
@@ -95,7 +127,7 @@ final class PlayerOutlineListsScreen extends Screen {
             feedback("Enter a list name.");
             return;
         }
-        minecraft.gui.setScreen(new ColorPickerScreen(this, defaultColor.getAsInt(), color -> {
+        minecraft.gui.setScreen(new ColorPickerScreen(this, PlayerOutlineWhitelist.STARTER_COLOR, color -> {
             try { select(PlayerOutlines.WHITELIST.create(name, color), "List created."); }
             catch (IOException | IllegalArgumentException error) { saveError(error); }
         }));
@@ -109,7 +141,7 @@ final class PlayerOutlineListsScreen extends Screen {
             }, "List deleted.");
             minecraft.gui.setScreen(this);
         }, Component.literal("Delete " + list.name() + "?"),
-                Component.literal("Players in this list will move to Default."), Component.literal("Delete"), Component.literal("Cancel")));
+                Component.literal("Players in this list will lose their highlight assignments."), Component.literal("Delete"), Component.literal("Cancel")));
     }
 
     private void select(PlayerOutlineWhitelist.PlayerList list, String message) {

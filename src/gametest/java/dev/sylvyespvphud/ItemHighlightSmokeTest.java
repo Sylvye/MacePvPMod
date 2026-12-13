@@ -75,6 +75,7 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         var original = new AtomicReference<ProfileSettings>();
         UUID teammateId = UUID.randomUUID(); String teammateName = "ItemOutlineTest";
+        var teammateList = new AtomicReference<UUID>();
         int guiScale = context.computeOnClient(mc -> { original.set(ProfileSettings.current()); return mc.options.guiScale().get(); });
         try {
             context.runOnClient(mc -> {
@@ -178,7 +179,11 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
                 context.runOnClient(mc -> ItemHighlights.activate(new ItemHighlightConfig(true,true,1,true,true,1,ItemHighlights.config().entries())));
                 context.waitTicks(3); int regular = outlinePixels(context, "item-highlight-ground-normal-scale"); check(regular > 0 && regular < enlarged, "Scale did not enlarge outlined geometry: " + regular + "/" + enlarged);
                 context.runOnClient(mc -> {
-                    try { PlayerOutlines.WHITELIST.add(new PlayerOutlineWhitelist.Entry(teammateId,teammateName)); }
+                    try {
+                        var list = PlayerOutlines.WHITELIST.create(teammateName, 0xffaa00);
+                        teammateList.set(list.id());
+                        PlayerOutlines.WHITELIST.assign(list.id(), new PlayerOutlineWhitelist.Entry(teammateId,teammateName));
+                    }
                     catch(java.io.IOException e){throw new RuntimeException(e);}
                     var teammate = new net.minecraft.client.player.RemotePlayer(mc.level,new com.mojang.authlib.GameProfile(teammateId,teammateName));
                     teammate.setId(2000222);teammate.setPos(mc.player.position().add(-1,0,4));teammate.setNoGravity(true);mc.level.addEntity(teammate);
@@ -221,7 +226,10 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
         } finally {
             context.runOnClient(mc -> {
                 mc.gui.setScreen(null); mc.options.guiScale().set(guiScale); mc.resizeGui();
-                try { PlayerOutlines.WHITELIST.remove(teammateName); SylvyesPvPHud.PROFILES.updateActive(original.get()); } catch (java.io.IOException e) { throw new RuntimeException(e); }
+                try {
+                    if (teammateList.get() != null) PlayerOutlines.WHITELIST.delete(teammateList.get());
+                    SylvyesPvPHud.PROFILES.updateActive(original.get());
+                } catch (java.io.IOException e) { throw new RuntimeException(e); }
             });
         }
     }

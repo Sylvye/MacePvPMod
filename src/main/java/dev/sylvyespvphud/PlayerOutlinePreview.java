@@ -54,11 +54,10 @@ public final class PlayerOutlinePreview extends AbstractWidget {
 
         var config = draft.playerOutlines;
         var list = PlayerOutlines.WHITELIST.list(listId);
-        int color = list == null ? config.color() : list.displayColor(config.color());
         float scale = 30;
         int guiScale = Minecraft.getInstance().getWindow().getGuiScale();
         var highlighted = new Sample(config.outlineRadius(1.8 * scale * guiScale));
-        PlayerOutlines.style(highlighted, config, color);
+        PlayerOutlines.style(highlighted, config, list == null ? null : list.color());
         draw(g, new Sample(0), scale, left, top, half);
         draw(g, highlighted, scale, left + half + 1, top, half - 1);
     }

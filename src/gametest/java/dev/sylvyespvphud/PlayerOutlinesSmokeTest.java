@@ -36,6 +36,83 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
     private static void click(net.minecraft.client.gui.screens.Screen screen,String label) {
         descendants(screen).filter(w->w instanceof Button b&&b.getMessage().getString().equals(label)).map(Button.class::cast).findFirst().orElseThrow(()->new AssertionError("Missing "+label)).onPress(null);
     }
+    private static void openOutlines(net.minecraft.client.Minecraft mc) {
+        mc.gui.setScreen(new SettingsScreen(null));
+        check(descendants(mc.gui.screen()).noneMatch(w->w instanceof Button b&&b.getMessage().getString().contains("Player Outlines")),
+                "Standalone Outlines sidebar entry still exists");
+        click(mc.gui.screen(),"Player Tracker");
+        check(descendants(mc.gui.screen()).anyMatch(w->w instanceof Button b&&b.getMessage().getString().equals("• Tracker")),
+                "Player Tracker did not open on its Tracker tab");
+        click(mc.gui.screen(),"Outlines");
+    }
+    private static void openDefaultList(net.minecraft.client.Minecraft mc) {
+        click(mc.gui.screen(),"Manage lists");
+        check(mc.gui.screen() instanceof PlayerOutlineListsScreen,"Player lists unavailable");
+        descendants(mc.gui.screen()).filter(w->w instanceof Button b&&b.getMessage().getString().startsWith("■ Default ("))
+                .map(Button.class::cast).findFirst().orElseThrow().onPress(null);
+    }
+    private static void recolor(net.minecraft.client.Minecraft mc,String before,String after) {
+        click(mc.gui.screen(),"■ Color #"+before);
+        descendants(mc.gui.screen()).filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue(after);
+        click(mc.gui.screen(),"Use color");
+    }
+    private static void checkPreviewColor(ClientGameTestContext context,String name) {
+        int[] bounds=context.computeOnClient(mc->{
+            var preview=descendants(mc.gui.screen()).filter(PlayerOutlinePreview.class::isInstance)
+                    .map(PlayerOutlinePreview.class::cast).findFirst().orElseThrow();
+            return new int[]{preview.getX(),preview.getY(),preview.getWidth(),preview.getHeight()};
+        });
+        context.waitTicks(2);
+        var image=screenshot(context,name);
+        check(outlinePixels(image.getSubimage(bounds[0],bounds[1],bounds[2],bounds[3]),true)>15,
+                "Recolored list did not appear in the preview");
+    }
+    private static void checkTrackerTabs(net.minecraft.client.Minecraft mc,ProfileSettings original) throws java.io.IOException {
+        openOutlines(mc);
+        click(mc.gui.screen(),original.playerOutlines().enabled()?"On":"Off");
+        click(mc.gui.screen(),"Tracker");
+        click(mc.gui.screen(),original.playerTracker().enabled()?"On":"Off");
+        check(ProfileSettings.current().equals(original),"Tab edits leaked before Apply");
+        click(mc.gui.screen(),"Apply");
+        boolean trackerEnabled=!original.playerTracker().enabled();
+        check(ProfileSettings.current().playerTracker().enabled()==trackerEnabled
+                && PlayerOutlines.config().enabled()!=original.playerOutlines().enabled(),"Tab switches did not apply independently");
+        click(mc.gui.screen(),"Outlines");
+        click(mc.gui.screen(),"Reset this section");
+        click(mc.gui.screen(),"Confirm");
+        click(mc.gui.screen(),"Apply");
+        check(ProfileSettings.current().playerTracker().enabled()==trackerEnabled
+                && PlayerOutlines.config().equals(PlayerOutlineConfig.defaults()),"Outlines reset affected the Tracker tab");
+        click(mc.gui.screen(),"On");
+        click(mc.gui.screen(),"Tracker");
+        click(mc.gui.screen(),"Reset this section");
+        click(mc.gui.screen(),"Confirm");
+        click(mc.gui.screen(),"Apply");
+        check(ProfileSettings.current().playerTracker().equals(TrackerConfig.defaults())
+                && !PlayerOutlines.config().enabled(),"Tracker reset affected the Outlines tab");
+        click(mc.gui.screen(),"On");
+        click(mc.gui.screen(),"Outlines");
+        click(mc.gui.screen(),"Off");
+        click(mc.gui.screen(),"Cancel");
+        click(mc.gui.screen(),"Discard");
+        check(ProfileSettings.current().playerTracker().equals(TrackerConfig.defaults())
+                && !PlayerOutlines.config().enabled(),"Cancel applied tab edits");
+        SylvyesPvPHud.PROFILES.updateActive(original);
+    }
+    private static void checkHead(ClientGameTestContext context,String playerName,String screenshotName) {
+        int[] bounds=context.computeOnClient(mc->{
+            var head=descendants(mc.gui.screen()).filter(PlayerOutlineListsScreen.MemberHead.class::isInstance)
+                    .map(PlayerOutlineListsScreen.MemberHead.class::cast)
+                    .filter(w->w.getMessage().getString().equals(playerName)).findFirst().orElseThrow();
+            int scale=mc.getWindow().getGuiScale();
+            return new int[]{head.getX()*scale,(head.getY()+2)*scale,16*scale};
+        });
+        context.waitTick();
+        var image=screenshot(context,screenshotName);
+        var colors=new HashSet<Integer>();
+        for(int y=bounds[1];y<bounds[1]+bounds[2];y++)for(int x=bounds[0];x<bounds[0]+bounds[2];x++)colors.add(image.getRGB(x,y));
+        check(colors.size()>4,"Player head did not render beside "+playerName);
+    }
     private record ModelSample(int light, int color) {}
     private static List<ModelSample> submittedModels(net.minecraft.client.Minecraft mc,RemotePlayer player) {
         var models=new ArrayList<ModelSample>();
@@ -88,22 +165,29 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
         UUID rivalId=UUID.randomUUID();String rivalName="OutlineRival";
         String listName="Rivals "+rivalId.toString().substring(0,8);
         var listId=new AtomicReference<UUID>();var rival=new AtomicReference<RemotePlayer>();
+        var starterId=new AtomicReference<UUID>();
         var occluder=new AtomicReference<RemotePlayer>();
         var windowSize=new AtomicReference<int[]>();
         context.runOnClient(mc->{
             original.set(ProfileSettings.current());
+            starterId.set(PlayerOutlines.WHITELIST.lists().getFirst().id());
             windowSize.set(new int[]{mc.getWindow().getScreenWidth(),mc.getWindow().getScreenHeight(),mc.options.guiScale().get()});
-            mc.gui.setScreen(new SettingsScreen(null,9));
+            mc.options.guiScale().set(1);mc.resizeGui();
+            try { checkTrackerTabs(mc,original.get()); } catch(java.io.IOException e) { throw new RuntimeException(e); }
+            openOutlines(mc);
             click(mc.gui.screen(),"Manage lists");
             check(mc.gui.screen() instanceof PlayerOutlineListsScreen,"Player lists unavailable outside a world");
             descendants(mc.gui.screen()).filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue(listName);
             click(mc.gui.screen(),"Create list");
-            descendants(mc.gui.screen()).filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue("FF55FF");
+            descendants(mc.gui.screen()).filter(EditBox.class::isInstance).map(EditBox.class::cast).findFirst().orElseThrow().setValue("FF5555");
             click(mc.gui.screen(),"Use color");
+            recolor(mc,"FF5555","FF55FF");
             var list=PlayerOutlines.WHITELIST.lists().stream().filter(group->group.name().equals(listName)).findFirst().orElseThrow();
             listId.set(list.id());check(list.color()==0xff55ff,"List color did not save");
             click(mc.gui.screen(),"Back to lists");
             click(mc.gui.screen(),"Done");
+            check(descendants(mc.gui.screen()).anyMatch(w->w instanceof Button b&&b.getMessage().getString().equals("• Outlines")),
+                    "List editor did not return to the Outlines tab");
             var session=new SettingsSession();session.playerOutlines("shaderEnabled",true);
             session.playerOutlines("outlineThickness",4);
             check(PlayerOutlines.config().equals(original.get().playerOutlines()),"Draft leaked before Apply");
@@ -114,10 +198,27 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
             check(PlayerOutlines.config().outlineEnabled() && PlayerOutlines.config().shaderEnabled() && PlayerOutlines.config().outlineThickness()==3
                     && PlayerOutlines.config().glowIntensity()==65 && PlayerOutlines.config().colorIntensity()==35,"Apply failed");
             original.get().activate();mc.gui.setScreen(null);
-            try { PlayerOutlines.WHITELIST.add(new PlayerOutlineWhitelist.Entry(id,name)); } catch(Exception e) { throw new RuntimeException(e); }
+            try { PlayerOutlines.WHITELIST.assign(starterId.get(),new PlayerOutlineWhitelist.Entry(id,name)); } catch(Exception e) { throw new RuntimeException(e); }
+            openOutlines(mc);
+            openDefaultList(mc);
         });
+        checkHead(context,name,"player-list-title-head");
+        context.runOnClient(mc->{
+            recolor(mc,"55FF55","FF55FF");
+            click(mc.gui.screen(),"Back to lists");
+            click(mc.gui.screen(),"Done");
+        });
+        checkPreviewColor(context,"player-list-recolored-starter-preview");
+        context.runOnClient(mc->{
+            openDefaultList(mc);
+            recolor(mc,"FF55FF","55FF55");
+            click(mc.gui.screen(),"Back to lists");
+            click(mc.gui.screen(),"Done");
+            click(mc.gui.screen(),"Preview list: Default");
+        });
+        checkPreviewColor(context,"player-list-recolored-custom-preview");
         int[] previewBounds=context.computeOnClient(mc->{
-            mc.options.guiScale().set(1);mc.resizeGui();mc.gui.setScreen(new SettingsScreen(null,9));
+            openOutlines(mc);
             click(mc.gui.screen(),"Off");
             var preview=descendants(mc.gui.screen()).filter(PlayerOutlinePreview.class::isInstance).map(PlayerOutlinePreview.class::cast).findFirst().orElseThrow();
             return new int[]{preview.getX(),preview.getY(),preview.getWidth(),preview.getHeight()};
@@ -139,6 +240,21 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
         context.runOnClient(mc->{mc.gui.setScreen(null);mc.options.guiScale().set(windowSize.get()[2]);mc.resizeGui();});
         try(var world=context.worldBuilder().create()) {
             world.getConnection().waitForChunksRender();
+            String onlineName=context.computeOnClient(mc->{
+                var profile=mc.player.getGameProfile();
+                check(mc.getConnection().getPlayerInfo(profile.id())!=null,"Online player skin fixture missing");
+                try { PlayerOutlines.WHITELIST.assign(starterId.get(),new PlayerOutlineWhitelist.Entry(profile.id(),profile.name())); }
+                catch(java.io.IOException error) { throw new RuntimeException(error); }
+                openOutlines(mc);
+                openDefaultList(mc);
+                return profile.name();
+            });
+            checkHead(context,onlineName,"player-list-online-head");
+            context.runOnClient(mc->{
+                try { PlayerOutlines.WHITELIST.remove(starterId.get(),mc.player.getUUID()); }
+                catch(java.io.IOException error) { throw new RuntimeException(error); }
+                mc.gui.setScreen(null);
+            });
             context.runOnClient(mc->{
                 mc.player.setYRot(0);mc.player.setXRot(0);mc.player.getAbilities().flying=true;
                 var player=new TestPlayer(mc.level,new GameProfile(id,name));player.setId(2000110);
@@ -156,6 +272,30 @@ public final class PlayerOutlinesSmokeTest implements FabricClientGameTest {
                 check(state.outlineColor==(0xff000000|player.getTeamColor()),"Vanilla glow lost priority");
                 check(((PlayerOutlineState)state).sylvyespvphud$outline()==0,"Native glow did not suppress custom outline");
                 player.nativeGlow(false);
+            });
+            context.runOnClient(mc->{
+                try {
+                    var profiles=SylvyesPvPHud.PROFILES;
+                    String previous=profiles.active().id();
+                    var alternate=profiles.create("List Color Test",true);
+                    profiles.switchManual(alternate.id());
+                    try {
+                        profiles.updateActive(profiles.active().settings().withPlayerOutlines(
+                                new PlayerOutlineConfig(true,true,false,0x123456,2,0,100)));
+                        PlayerOutlines.WHITELIST.recolor(starterId.get(),0xff55ff);
+                    } finally {
+                        profiles.switchManual(previous);
+                        profiles.delete(alternate.id());
+                    }
+                } catch(java.io.IOException error) { throw new RuntimeException(error); }
+            });
+            context.waitTicks(3);
+            check(outlinePixels(context,"player-outlines-recolored-starter",true)>50,
+                    "Recolored starter list did not survive a profile switch in the world");
+            context.runOnClient(mc->{
+                try { PlayerOutlines.WHITELIST.recolor(starterId.get(),0x55ff55); }
+                catch(java.io.IOException error) { throw new RuntimeException(error); }
+                PlayerOutlines.activate(PlayerOutlineConfig.defaults());
             });
             context.waitTicks(3);int exposed=outlinePixels(context,"player-outlines-outline");
             check(exposed>50,"No visible custom outline pixels: "+exposed);

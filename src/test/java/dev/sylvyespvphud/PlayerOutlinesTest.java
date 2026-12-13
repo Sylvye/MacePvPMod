@@ -23,11 +23,12 @@ class PlayerOutlinesTest {
     @Test void failedSaveDoesNotChangeRuntimeMembership() throws Exception {
         Path path=directory.resolve("list.json");var list=new PlayerOutlineWhitelist(path);UUID id=UUID.randomUUID();
         var player=new PlayerOutlineWhitelist.Entry(id,"Teammate");list.add(player);
+        var starter=list.lists().getFirst();
         var destination=list.create("Destination",0xff5555);Files.delete(path);Files.createDirectory(path);
         assertThrows(java.io.IOException.class,()->list.remove("Teammate"));assertTrue(list.contains(id));
-        UUID other=UUID.randomUUID();assertThrows(java.io.IOException.class,()->list.add(new PlayerOutlineWhitelist.Entry(other,"Other")));assertFalse(list.contains(other));
+        UUID other=UUID.randomUUID();assertThrows(java.io.IOException.class,()->list.assign(starter.id(),new PlayerOutlineWhitelist.Entry(other,"Other")));assertFalse(list.contains(other));
         assertThrows(java.io.IOException.class,()->list.assign(destination.id(),player));
-        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,list.listFor(id).id());
+        assertEquals(starter.id(),list.listFor(id).id());
         assertThrows(java.io.IOException.class,()->list.create("Enemies",0xff5555));
         assertEquals(2,list.lists().size());
     }
@@ -35,54 +36,114 @@ class PlayerOutlinesTest {
         Path path=directory.resolve("whitelist.json");
         var player=new PlayerOutlineWhitelist.Entry(UUID.randomUUID(),"Opponent");
         Files.writeString(path,new Gson().toJson(List.of(player)));
-        var lists=new PlayerOutlineWhitelist(path);lists.load();
-        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,lists.listFor(player.uuid()).id());
-        assertEquals(0x123456,lists.listFor(player.uuid()).displayColor(0x123456));
+        var lists=new PlayerOutlineWhitelist(path);lists.load(0x123456);
+        assertEquals("Default",lists.listFor(player.uuid()).name());
+        assertEquals(0x123456,lists.listFor(player.uuid()).color());
         var enemies=lists.create("Enemies",0xff5555);
         assertThrows(IllegalArgumentException.class,()->lists.create(" enemies ",0xff0000));
         assertTrue(lists.assign(enemies.id(),player));
         assertFalse(lists.assign(enemies.id(),player));
-        assertFalse(lists.add(player));
         assertTrue(lists.lists().getFirst().players().isEmpty());
         lists.rename(enemies.id(),"Rivals");lists.recolor(enemies.id(),0xff55ff);lists.observe(player.uuid(),"NewName");
         var reload=new PlayerOutlineWhitelist(path);reload.load();
         assertEquals(lists.lists(),reload.lists());
         assertEquals("Rivals",reload.listFor(player.uuid()).name());
-        assertEquals(0xff55ff,reload.listFor(player.uuid()).displayColor(0x123456));
+        assertEquals(0xff55ff,reload.listFor(player.uuid()).color());
         assertEquals("NewName",reload.entries().getFirst().name());
         reload.delete(enemies.id());
-        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,reload.listFor(player.uuid()).id());
-        assertTrue(reload.remove("newname"));
+        assertFalse(reload.contains(player.uuid()));
+    }
+
+    @Test void versionOneInheritsAColorOnceAndStarterListCanBeEditedAndDeleted() throws Exception {
+        Path path=directory.resolve("old-lists.json");
+        var lists=new PlayerOutlineWhitelist(path);
+        UUID starter=lists.lists().getFirst().id(), custom=UUID.randomUUID(), member=UUID.randomUUID();
+        Files.writeString(path, """
+                {"version":1,"lists":[
+                  {"id":"%s","name":"Default","players":[{"uuid":"%s","name":"Player"}]},
+                  {"id":"%s","name":"Friends","color":0,"players":[]}
+                ]}
+                """.formatted(starter,member,custom));
+        lists.load(0x123456);
+        assertEquals(0x123456,lists.listFor(member).color());
+        assertEquals(0,lists.list(custom).color());
+        var reload=new PlayerOutlineWhitelist(path);
+        reload.load(0xff0000);
+        assertEquals(0x123456,reload.listFor(member).color());
+        reload.recolor(starter,0xaa00ff);
+        reload.rename(starter,"Team");
+        assertEquals("Team",reload.listFor(member).name());
+        assertEquals(0xaa00ff,reload.listFor(member).color());
+        var replacement=reload.create("Default",0x55ffaa);
+        reload.delete(custom);
+        reload.delete(replacement.id());
+        reload.delete(starter);
+        var empty=new PlayerOutlineWhitelist(path);
+        empty.load();
+        assertTrue(empty.lists().isEmpty());
+        assertFalse(empty.contains(member));
     }
 
     @Test void addCommandSupportsNamedDestinationsAndCompletion() throws Exception {
         var lists = new PlayerOutlineWhitelist(directory.resolve("command-lists.json"));
-        var arena = lists.create("Arena Rivals", 0xff5555);
+        var starter = lists.lists().getFirst();
         var player = new PlayerOutlineWhitelist.Entry(UUID.randomUUID(), "Opponent");
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>();
         dispatcher.register(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("playeroutline")
-                .then(PlayerOutlines.AddCommand.build(lists, java.util.stream.Stream::empty, (name, list) -> {
+                .then(PlayerOutlines.ListCommands.add(lists, java.util.stream.Stream::empty, (name, list) -> {
                     assertEquals(player.name(), name);
                     calls.incrementAndGet();
-                    assertDoesNotThrow(() -> {
-                        if (list == null) lists.add(player);
-                        else lists.assign(list, player);
-                    });
+                    assertDoesNotThrow(() -> lists.assign(list, player));
                 })));
         String add = "playeroutline add Opponent";
         dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
-        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST, lists.listFor(player.uuid()).id());
+        assertEquals(starter.id(), lists.listFor(player.uuid()).id());
+        var arena = lists.create("Arena Rivals", 0xff5555);
         var completion = dispatcher.getCompletionSuggestions(dispatcher.parse(add + " arEna r", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null)).get();
         assertEquals(List.of("Arena Rivals"), completion.getList().stream().map(suggestion -> suggestion.getText()).toList());
         dispatcher.execute(add + " arena rivals", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
-        dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
+        assertThrows(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+                () -> dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null));
         assertEquals(arena.id(), lists.listFor(player.uuid()).id());
         assertThrows(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
                 () -> dispatcher.execute(add + " unknown", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null));
-        assertEquals(3, calls.get());
+        assertEquals(2, calls.get());
         dispatcher.execute(add + " Default", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
-        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST, lists.listFor(player.uuid()).id());
+        assertEquals(starter.id(), lists.listFor(player.uuid()).id());
+        lists.delete(starter.id());
+        lists.delete(arena.id());
+        assertThrows(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+                () -> dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null));
+        assertEquals(3, calls.get());
+    }
+
+    @Test void listCommandReadsOneListOrAllListsAndCompletesNames() throws Exception {
+        var lists = new PlayerOutlineWhitelist(directory.resolve("read-lists.json"));
+        var arena = lists.create("Arena Rivals", 0xff5555);
+        lists.create("Practice Group", 0x55ff55);
+        lists.assign(lists.lists().getFirst().id(),new PlayerOutlineWhitelist.Entry(UUID.randomUUID(), "Teammate"));
+        lists.assign(arena.id(), new PlayerOutlineWhitelist.Entry(UUID.randomUUID(), "Opponent"));
+        var output = new ArrayList<String>();
+        var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>();
+        dispatcher.register(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("playeroutline")
+                .then(PlayerOutlines.ListCommands.list(lists, output::add)));
+        net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource source = null;
+        String list = "playeroutline list";
+        dispatcher.execute(list, source);
+        assertEquals(List.of("Default: Teammate", "Arena Rivals: Opponent", "Practice Group: (empty)"), output);
+        output.clear();
+        dispatcher.execute(list + " aRENA rivals", source);
+        assertEquals(List.of("Arena Rivals: Opponent"), output);
+        output.clear();
+        dispatcher.execute(list + " Practice Group", source);
+        assertEquals(List.of("Practice Group: (empty)"), output);
+        output.clear();
+        assertThrows(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+                () -> dispatcher.execute(list + " Unknown List", source));
+        assertTrue(output.isEmpty());
+        var completion = dispatcher.getCompletionSuggestions(dispatcher.parse(list + " arena r", source)).get();
+        assertEquals(List.of("Arena Rivals"), completion.getList().stream().map(suggestion -> suggestion.getText()).toList());
     }
     @Test void corruptWhitelistIsBackedUpAndInvalidIdentitiesRejected() throws Exception {
         Path path=directory.resolve("list.json");Files.writeString(path,"broken");var list=new PlayerOutlineWhitelist(path);list.load();

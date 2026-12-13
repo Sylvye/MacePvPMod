@@ -11,16 +11,18 @@ import net.minecraft.network.chat.Component;
 /** Complete settings workspace; module pages edit one shared draft directly. */
 public final class SettingsScreen extends Screen {
     private static final String[] PAGES={"Overview","Pitch Bar","Damage","Attribute Swaps","Survival","Reach Outlines","Vectors","Player Tracker","HUD Studio","Player Outlines","Item Highlight"};
-    private static final int[] SIDEBAR_ORDER={0,1,2,3,4,5,6,7,9,10,8};
+    private static final int TRACKER_PAGE = 7;
+    private static final int OUTLINES_SECTION = 9;
+    private static final int[] SIDEBAR_ORDER={0,1,2,3,4,5,6,TRACKER_PAGE,10,8};
     private static final String[] HUD={"Pitch bar","Fall distance","Hit damage","Retotem","Healing","Attribute swap","Velocity","Damage total","Repot warning","Shield total"};
     private final Screen parent;private SettingsSession draft;private final boolean[] expanded=new boolean[28];private int page,tab,hudElement,sidebar,contentX,contentW;private String error="";private Button apply;
     private String itemQuery=""; private double itemScroll; private ItemHighlightList itemList;
-    private java.util.UUID previewList=PlayerOutlineWhitelist.DEFAULT_LIST;
+    private java.util.UUID previewList;
     public SettingsScreen(Screen parent){this(parent,0);}
     SettingsScreen(Screen parent,int page){super(Component.translatable("sylvyespvphud.settings.title"));this.parent=parent;this.page=page;draft=new SettingsSession();}
 
     protected void init(){sidebar=Math.min(168,Math.max(118,width/3));contentX=sidebar+14;contentW=Math.max(170,width-contentX-14);buildSidebar();var rows=LinearLayout.vertical().spacing(6);
-        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case 7->tracker(rows);case 8->hud(rows);case 9->playerOutlines(rows);case 10->itemHighlight(rows);}
+        switch(page){case 0->overview(rows);case 1->pitch(rows);case 2->damage(rows);case 3->swaps(rows);case 4->survival(rows);case 5->reach(rows);case 6->vectors(rows);case TRACKER_PAGE->playerTracker(rows);case 8->hud(rows);case 10->itemHighlight(rows);}
         if(page==10&&tab==0){
             // The item list owns scrolling; an outer scroll area would consume its wheel events.
             rows.arrangeElements();rows.setX(contentX);rows.setY(44);rows.visitWidgets(this::addRenderableWidget);
@@ -34,13 +36,36 @@ public final class SettingsScreen extends Screen {
         for(int i:SIDEBAR_ORDER){
             int n=i;boolean module=i>0&&i!=8;var line=LinearLayout.horizontal().spacing(2);
             line.addChild(button((page==i?"› ":"")+PAGES[i],sidebar-20-(module?38:0),b->{page=n;tab=0;rebuildWidgets();}));
-            if(module)line.addChild(button(draft.enabled(i)?"✓":"—",36,b->{draft.toggle(n);rebuildWidgets();}));
+            if(module){
+                var toggle=button(draft.enabled(i)?"✓":"—",36,b->{draft.toggle(n);rebuildWidgets();});
+                if(i==TRACKER_PAGE) toggle.setTooltip(Tooltip.create(Component.literal("Toggle Tracker HUD")));
+                line.addChild(toggle);
+            }
             rows.addChild(line);
         }
         var scroll=new ScrollableLayout(minecraft,rows,Math.max(42,height-78));scroll.setMinWidth(sidebar-16);
         scroll.arrangeElements();scroll.setX(8);scroll.setY(40);scroll.visitWidgets(this::addRenderableWidget);
     }
-    private void overview(LinearLayout r){title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");card(r,"ACTIVE PROFILE");row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());card(r,"MODULE STATUS");for(int i=1;i<PAGES.length;i++){if(i==8)continue;int n=i;row(r,PAGES[i],draft.enabled(i)?"Enabled":"Disabled",button(draft.enabled(i)?"On":"Off",54,b->{draft.toggle(n);rebuildWidgets();}),true);}card(r,"WORKSPACE");note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));}
+    private void overview(LinearLayout r){
+        title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");
+        card(r,"ACTIVE PROFILE");
+        row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());
+        card(r,"MODULE STATUS");
+        for(int i:SIDEBAR_ORDER){
+            if(i==0||i==8)continue;
+            if(i==TRACKER_PAGE){
+                String status=(draft.tracker.enabled()?"Tracker on":"Tracker off")+" · "
+                        +(draft.playerOutlines.enabled()?"Outlines on":"Outlines off");
+                row(r,PAGES[i],status,button("Open",54,b->{page=TRACKER_PAGE;tab=0;rebuildWidgets();}),true);
+                continue;
+            }
+            int section=i;
+            row(r,PAGES[i],draft.enabled(i)?"Enabled":"Disabled",button(draft.enabled(i)?"On":"Off",54,b->{draft.toggle(section);rebuildWidgets();}),true);
+        }
+        card(r,"WORKSPACE");
+        note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");
+        action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));
+    }
 
     private void itemHighlight(LinearLayout r) {
         var c=draft.itemHighlight;
@@ -88,27 +113,38 @@ public final class SettingsScreen extends Screen {
     @Override public void removed(){rememberItemScroll();super.removed();}
     private void rememberItemScroll(){if(itemList!=null)itemScroll=itemList.scrollAmount();}
 
+    private void playerTracker(LinearLayout r){
+        tabs(r,"Tracker","Outlines");
+        if(tab==0)tracker(r);
+        else playerOutlines(r);
+    }
+
     private void playerOutlines(LinearLayout r){
         var c=draft.playerOutlines;
-        title(r,"Player Outlines","Highlight players in your lists.");
-        toggle(r,"Enabled",null,c.enabled(),v->draft.playerOutlines("enabled",v),true);
-        color(r,"Default list color",c.color(),v->draft.playerOutlines("color",v),c.enabled());
+        toggle(r,"Enable Outlines","Highlight players in your lists.",c.enabled(),v->draft.playerOutlines("enabled",v),true);
         toggle(r,"Outline",null,c.outlineEnabled(),v->draft.playerOutlines("outlineEnabled",v),c.enabled());
         slider(r,"Outline weight (%)","Scales with the player's size on screen.",c.outlineThickness(),1,PlayerOutlineConfig.MAX_THICKNESS,1,v->draft.playerOutlines("outlineThickness",(int)v),c.enabled()&&c.outlineEnabled());
         toggle(r,"Shader",null,c.shaderEnabled(),v->draft.playerOutlines("shaderEnabled",v),c.enabled());
         slider(r,"Glow intensity (%)","Brighten visible skin and armor.",c.glowIntensity(),0,100,1,v->draft.playerOutlines("glowIntensity",(int)v),c.enabled()&&c.shaderEnabled());
         slider(r,"Color intensity (%)","Apply the player's list color.",c.colorIntensity(),0,100,1,v->draft.playerOutlines("colorIntensity",(int)v),c.enabled()&&c.shaderEnabled());
-        var preview=r.addChild(new PlayerOutlinePreview(contentW,draft,previewList));
         var lists=PlayerOutlines.WHITELIST.lists();
-        var selected=PlayerOutlines.WHITELIST.list(previewList);
-        if(lists.size()>1) r.addChild(button("Preview list: "+(selected==null?"Default":selected.name()),Math.min(190,contentW),b->{
-            int index=lists.indexOf(PlayerOutlines.WHITELIST.list(previewList));
-            var next=lists.get((index+1)%lists.size());
-            previewList=next.id();preview.previewList(previewList);
-            b.setMessage(Component.literal("Preview list: "+next.name()));
-        }));
-        action(r,"Manage lists",()->minecraft.gui.setScreen(new PlayerOutlineListsScreen(this,()->draft.playerOutlines.color())));
-        reset(r);
+        if(lists.isEmpty()){
+            previewList=null;
+            note(r,"Create a list to preview highlights.");
+        }else{
+            var selected=PlayerOutlines.WHITELIST.list(previewList);
+            if(selected==null)selected=lists.getFirst();
+            previewList=selected.id();
+            var preview=r.addChild(new PlayerOutlinePreview(contentW,draft,previewList));
+            if(lists.size()>1) r.addChild(button("Preview list: "+selected.name(),Math.min(190,contentW),b->{
+                int index=lists.indexOf(PlayerOutlines.WHITELIST.list(previewList));
+                var next=lists.get((index+1)%lists.size());
+                previewList=next.id();preview.previewList(previewList);
+                b.setMessage(Component.literal("Preview list: "+next.name()));
+            }));
+        }
+        action(r,"Manage lists",()->minecraft.gui.setScreen(new PlayerOutlineListsScreen(this)));
+        reset(r,OUTLINES_SECTION);
     }
 
     private void pitch(LinearLayout r){title(r,"Elytra Pitch Bar","Keep the common flight guide controls visible; technical tuning is grouped below.");card(r,"GENERAL");toggle(r,"Enabled","Show the pitch guide while gliding.",draft.pitch.enabled(),v->draft.pitch("enabled",v),true);toggle(r,"Third-person view","Also show the guide outside first person.",draft.pitch.thirdPerson(),v->draft.pitch("thirdPerson",v),draft.pitch.enabled());card(r,"FLIGHT GUIDE");slider(r,"Target pitch","The approach angle the center line represents.",draft.pitch.targetPitch(),-90,90,.5,v->draft.pitch("targetPitch",v),draft.pitch.enabled());slider(r,"Response","Pixels moved for each degree away from target.",draft.pitch.sensitivity(),.1,10,.1,v->draft.pitch("sensitivity",v),draft.pitch.enabled());slider(r,"Maximum travel","Limits vertical movement on screen.",draft.pitch.maxDisplacement(),0,200,1,v->draft.pitch("maxDisplacement",(int)v),draft.pitch.enabled());advanced(r,()->{slider(r,"Bar width","Exact width is normally edited in HUD Studio.",draft.pitch.width(),10,400,1,v->{draft.pitch("width",(int)v);hudCopyPitch();},true);slider(r,"Thickness","Bar thickness in GUI pixels.",draft.pitch.thickness(),1,8,1,v->{draft.pitch("thickness",(int)v);hudCopyPitch();},true);});appearance(r,0);reset(r);}
@@ -182,7 +218,7 @@ public final class SettingsScreen extends Screen {
 
     private void hud(LinearLayout r){title(r,"HUD Studio","Select an element, preview its appearance, or open the screen layout editor.");card(r,"ELEMENTS");tabs(r,HUD);var s=draft.hud.get(hudElement=tab);card(r,"PREVIEW");if(hudElement==8)choice(r,"Sample state",new String[]{"Low duration","Ended","Mixed"}[draft.repotPreviewState],()->draft.repotPreviewState=(draft.repotPreviewState+1)%3,true);r.addChild(new HudSampleWidget(contentW,64,draft,hudElement));action(r,"Edit position & size",()->minecraft.gui.setScreen(new HudPlacementScreen(this,draft,hudElement)));card(r,"STYLE");if(hudElement==0||hudElement==7||hudElement==8||hudElement==9){slider(r,"Opacity",null,s.opacity()*100,5,100,1,v->hudChange(s.edit(s.x(),s.y(),s.scale(),s.color(),s.secondaryColor(),s.combinedColor(),s.width(),s.thickness(),v/100)),true);}if(hudElement==1)colorScale(r,"Fall colors",draft.damage.fallColors(),v->draft.damage("fallColors",v));else if(hudElement==2)colorScale(r,"Hit colors",draft.damage.hitColors(),v->draft.damage("hitColors",v));else color(r,"Primary color",s.color(),c->hudChange(s.edit(s.x(),s.y(),s.scale(),c,s.secondaryColor(),s.combinedColor(),s.width(),s.thickness(),s.opacity())));reset(r);}
 
-    private void tracker(LinearLayout r){var t=draft.tracker;title(r,"Player Tracker","Show locator-bar players without sending any client requests.");card(r,"APPEARANCE");choice(r,"Placement",t.placement().label(),()->draft.tracker("placement",t.placement().next()),t.enabled());slider(r,"Radius","Distance from the crosshair in GUI pixels.",t.radius(),16,160,1,v->draft.tracker("radius",(int)v),t.enabled()&&t.placement()==TrackerPlacement.RING);slider(r,"Transparency","Opacity of heads, markers, and vertical arrows.",t.opacity()*100,5,100,1,v->draft.tracker("opacity",v/100),t.enabled());slider(r,"Icon size","Player head or color-marker size.",t.iconSize(),6,24,1,v->draft.tracker("iconSize",(int)v),t.enabled());slider(r,"Maximum players","0 shows every available player.",t.maxVisiblePlayers(),0,100,1,v->draft.tracker("maxVisiblePlayers",(int)v),t.enabled());choice(r,"Markers",t.displayMode().label(),()->draft.tracker("displayMode",t.displayMode().next()),t.enabled());card(r,"DISTANCE");slider(r,"Distance scaling","How strongly distant markers shrink.",t.distanceScalingStrength()*100,0,100,1,v->draft.tracker("distanceScalingStrength",v/100),t.enabled());toggle(r,"Show distance","Show the client-visible range beside each marker.",t.showDistance(),v->draft.tracker("showDistance",v),t.enabled());toggle(r,"Hide distant players","Hide bearing-only players; fade then hide players beyond the chosen range.",t.hideDistantPlayers(),v->draft.tracker("hideDistantPlayers",v),t.enabled());slider(r,"Start hiding at","Distance in blocks where fading begins.",t.hideStartDistance(),50,10000,10,v->draft.tracker("hideStartDistance",v),t.enabled()&&t.hideDistantPlayers());slider(r,"Near fade distance","Horizon icons fade when a player is closer than this many blocks.",t.nearFadeDistance(),1,256,1,v->draft.tracker("nearFadeDistance",v),t.enabled()&&t.placement()==TrackerPlacement.HORIZON);card(r,"VISIBILITY");toggle(r,"Only when List Players held","Uses the key currently bound to List Players.",t.onlyWhenPlayerListHeld(),v->draft.tracker("onlyWhenPlayerListHeld",v),t.enabled());toggle(r,"Hide locator bar","Hide the vanilla locator bar whenever this module is enabled.",t.hideLocatorBar(),v->draft.tracker("hideLocatorBar",v),t.enabled());reset(r);}
+    private void tracker(LinearLayout r){var t=draft.tracker;toggle(r,"Enable Tracker","Show locator-bar players.",t.enabled(),v->draft.tracker("enabled",v),true);card(r,"APPEARANCE");choice(r,"Placement",t.placement().label(),()->draft.tracker("placement",t.placement().next()),t.enabled());slider(r,"Radius","Distance from the crosshair in GUI pixels.",t.radius(),16,160,1,v->draft.tracker("radius",(int)v),t.enabled()&&t.placement()==TrackerPlacement.RING);slider(r,"Transparency","Opacity of heads, markers, and vertical arrows.",t.opacity()*100,5,100,1,v->draft.tracker("opacity",v/100),t.enabled());slider(r,"Icon size","Player head or color-marker size.",t.iconSize(),6,24,1,v->draft.tracker("iconSize",(int)v),t.enabled());slider(r,"Maximum players","0 shows every available player.",t.maxVisiblePlayers(),0,100,1,v->draft.tracker("maxVisiblePlayers",(int)v),t.enabled());choice(r,"Markers",t.displayMode().label(),()->draft.tracker("displayMode",t.displayMode().next()),t.enabled());card(r,"DISTANCE");slider(r,"Distance scaling","How strongly distant markers shrink.",t.distanceScalingStrength()*100,0,100,1,v->draft.tracker("distanceScalingStrength",v/100),t.enabled());toggle(r,"Show distance","Show the client-visible range beside each marker.",t.showDistance(),v->draft.tracker("showDistance",v),t.enabled());toggle(r,"Hide distant players","Hide bearing-only players; fade then hide players beyond the chosen range.",t.hideDistantPlayers(),v->draft.tracker("hideDistantPlayers",v),t.enabled());slider(r,"Start hiding at","Distance in blocks where fading begins.",t.hideStartDistance(),50,10000,10,v->draft.tracker("hideStartDistance",v),t.enabled()&&t.hideDistantPlayers());slider(r,"Near fade distance","Horizon icons fade when a player is closer than this many blocks.",t.nearFadeDistance(),1,256,1,v->draft.tracker("nearFadeDistance",v),t.enabled()&&t.placement()==TrackerPlacement.HORIZON);card(r,"VISIBILITY");toggle(r,"Only when List Players held","Uses the key currently bound to List Players.",t.onlyWhenPlayerListHeld(),v->draft.tracker("onlyWhenPlayerListHeld",v),t.enabled());toggle(r,"Hide locator bar","Hide the vanilla locator bar whenever this module is enabled.",t.hideLocatorBar(),v->draft.tracker("hideLocatorBar",v),t.enabled());reset(r);}
 
     private void title(LinearLayout r,String name,String info){r.addChild(new StringWidget(Component.literal(name),font));note(r,info);}private void card(LinearLayout r,String name){r.addChild(new StringWidget(Component.literal(name).withColor(0xff62d8ff),font));}
     private void note(LinearLayout r,String value){r.addChild(new StringWidget(Component.literal(value).withColor(0xffaab6c2),font));}
@@ -209,7 +245,8 @@ public final class SettingsScreen extends Screen {
     private void appearance(LinearLayout r,int element){card(r,"APPEARANCE");row(r,HUD[element],"Placement and styling in HUD Studio.",button("Open",60,b->{page=8;tab=element;rebuildWidgets();}),true);}
     private void advanced(LinearLayout r,Runnable contents){int key=page*4+Math.min(tab,3);r.addChild(button((expanded[key]?"▾ ":"▸ ")+"Advanced",110,b->{expanded[key]=!expanded[key];rebuildWidgets();}));if(expanded[key])contents.run();}
     private void action(LinearLayout r,String label,Runnable action){r.addChild(button(label,Math.min(190,contentW),b->action.run()));}
-    private void reset(LinearLayout r){action(r,"Reset this section",()->confirm("Reset "+PAGES[page]+"?",()->{draft.reset(page);rebuildWidgets();}));}
+    private void reset(LinearLayout r){reset(r,page);}
+    private void reset(LinearLayout r,int section){action(r,"Reset this section",()->confirm("Reset "+PAGES[section]+"?",()->{draft.reset(section);minecraft.gui.setScreen(this);}));}
     private void confirm(String title,Runnable yes){minecraft.gui.setScreen(new SettingsConfirmScreen(this,title,"This changes only the current draft.",yes,()->minecraft.gui.setScreen(this)));}
     private void hudChange(HudStyle style){draft.hud=draft.hud.with(hudElement,style);}
     private void hudCopyPitch(){var s=draft.hud.pitch();draft.hud=draft.hud.with(0,s.edit(s.x(),s.y(),s.scale(),s.color(),s.secondaryColor(),s.combinedColor(),draft.pitch.width(),draft.pitch.thickness(),s.opacity()));}

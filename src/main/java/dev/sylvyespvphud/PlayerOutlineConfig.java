@@ -1,6 +1,6 @@
 package dev.sylvyespvphud;
 
-/** Appearance belongs to a profile; membership deliberately does not. */
+/** Effect settings belong to profiles. The color field is read for legacy list migration. */
 public record PlayerOutlineConfig(boolean enabled, Mode mode, int color, int outlineThickness,
                                   Integer glowIntensity, Integer colorIntensity, Boolean shaderGlow, Boolean shaderColor,
                                   Boolean outlineEnabled, Boolean shaderEnabled) {

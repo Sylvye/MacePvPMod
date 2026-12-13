@@ -32,15 +32,17 @@ Profiles may own exact multiplayer server addresses. Hostnames are case-insensit
 
 `config/sylvyespvphud-profiles.json` is the canonical, atomically replaced profile catalog. On first launch with profiles, the existing eight `sylvyespvphud*.json` files are combined into `Default` and retained as recovery copies. Invalid catalogs are backed up as `sylvyespvphud-profiles-invalid-*.json` before recovery.
 
-### Player Outlines
+### Player Tracker
+
+Open **Player Tracker** in the sidebar. The **Tracker** tab configures the locator HUD, and **Outlines** configures player highlighting. Each tab has its own enable switch and profile settings.
 
 Turn on **Outline**, **Shader**, or both to highlight players. Outline draws the player's list color around visible surfaces and equipment. **Outline weight** scales the border with the player's size on screen, so it grows on nearby players and stays visible at range. Minecraft's glowing effect keeps its normal color, priority, and through-wall visibility. Shader has independent **Glow intensity** and **Color intensity** sliders. Glow brightens visible skin and armor even with fullbright enabled. Color blends from the original colors to full multiplication by the list color. Held items keep their usual color and lighting. Outline starts on and Shader starts off. When you turn on Shader, its default intensities are Glow 0% and Color 100%.
 
 Compare the original and highlighted player models in the settings preview. The preview updates as you change the settings, and you can cycle through your list colors before applying.
 
-Open **Player Outlines → Manage lists** to create a named list, choose its color, and add players by Java username. Adding a player to a different list moves them there. Deleting a custom list moves its players to **Default**, whose color comes from your profile (green `#55FF55` by default). Existing whitelist entries appear in Default.
+Open **Player Tracker → Outlines → Manage lists** to create a named list, choose its color, and add players by Java username. Each member’s head appears beside their name. Every list, including the pre-made green **Default** list, can be recolored, renamed, or deleted. List colors are shared across profiles. Adding a player to another list moves them there. Deleting a list removes its members’ highlight assignments.
 
-`/playeroutline add <username>` adds new players to Default and keeps existing assignments. To add or move someone to a specific list, add the list name after their username, as in `/playeroutline add Alex Arena Rivals`. Tab completion suggests list names. `/playeroutline remove <username>` removes someone from their list, and `/playeroutline list` shows all lists. The client verifies Java usernames with Mojang and saves their account UUIDs. Lookup works from the main menu, singleplayer, and multiplayer with internet access. Stored names refresh when a listed UUID appears in the player list.
+`/playeroutline add <username>` uses the only list when exactly one exists. If you have multiple lists, specify a destination, as in `/playeroutline add Alex Arena Rivals`. Use `/playeroutline list` for all lists or `/playeroutline list Arena Rivals` for one list. Both commands offer list-name tab completion. `/playeroutline remove <username>` removes someone from their list. The client verifies Java usernames with Mojang and saves their account UUIDs. Lookup works from the main menu, singleplayer, and multiplayer with internet access. Stored names refresh when a listed UUID appears in the player list.
 
 Lists save immediately to `config/sylvyespvphud-player-outlines-whitelist.json` and apply to all profiles. Apply or cancel appearance changes through the settings screen. Toggle the module with `/hudprofile player-outlines on|off`.
 

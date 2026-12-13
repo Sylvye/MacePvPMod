@@ -14,6 +14,6 @@ public abstract class PlayerOutlineExtractMixin {
     private void sylvyespvphud$extract(Entity entity, EntityRenderState state, float partialTick, CallbackInfo ci) {
         var list = state.isInvisible ? null : PlayerOutlines.listFor(entity);
         var config = PlayerOutlines.config();
-        PlayerOutlines.style(state, config, list == null ? null : list.displayColor(config.color()));
+        PlayerOutlines.style(state, config, list == null ? null : list.color());
     }
 }

@@ -2,6 +2,9 @@ package dev.sylvyespvphud;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import java.io.IOException;
 import java.util.*;
@@ -44,7 +47,10 @@ public final class PlayerOutlines {
     }
     /** Called on the client thread; network work is always off-thread. */
     public static void add(String username, Consumer<String> feedback) {
-        add(username, null, feedback);
+        UUID destination;
+        try { destination = WHITELIST.soleList().id(); }
+        catch (IllegalArgumentException error) { feedback.accept(error.getMessage()); return; }
+        add(username, destination, feedback);
     }
     static void add(String username, UUID listId, Consumer<String> feedback) {
         String name = username.trim();
@@ -61,10 +67,6 @@ public final class PlayerOutlines {
                 return;
             }
             try {
-                if (listId == null) {
-                    feedback.accept(WHITELIST.add(entry) ? "Added " + entry.name() + " to Default." : entry.name() + " is already in Player Outlines.");
-                    return;
-                }
                 var destination = WHITELIST.list(listId);
                 var previous = WHITELIST.listFor(entry.uuid());
                 if (!WHITELIST.assign(listId, entry)) {
@@ -86,51 +88,75 @@ public final class PlayerOutlines {
         return connection == null ? Stream.empty()
                 : connection.getOnlinePlayers().stream().map(p -> p.getProfile().name());
     }
-    static final class AddCommand {
+    static final class ListCommands {
         private static final DynamicCommandExceptionType UNKNOWN_LIST = new DynamicCommandExceptionType(
                 name -> Component.literal("Unknown player list \"" + name + "\". Use /playeroutline list to see your lists."));
+        private static final DynamicCommandExceptionType MISSING_DESTINATION = new DynamicCommandExceptionType(
+                message -> Component.literal(message.toString()));
 
-        static LiteralArgumentBuilder<FabricClientCommandSource> build(PlayerOutlineWhitelist lists,
+        static LiteralArgumentBuilder<FabricClientCommandSource> add(PlayerOutlineWhitelist lists,
                 Supplier<Stream<String>> onlineNames, BiConsumer<String, UUID> add) {
             return literal("add").then(argument("username", StringArgumentType.word())
                     .suggests((context, builder) -> SharedSuggestionProvider.suggest(onlineNames.get(), builder))
                     .executes(context -> {
-                        add.accept(StringArgumentType.getString(context, "username"), null);
+                        UUID destination;
+                        try { destination = lists.soleList().id(); }
+                        catch (IllegalArgumentException error) { throw MISSING_DESTINATION.create(error.getMessage()); }
+                        add.accept(StringArgumentType.getString(context, "username"), destination);
                         return 1;
                     })
-                    .then(argument("list", StringArgumentType.greedyString())
-                            .suggests((context, builder) -> {
-                                String prefix = builder.getRemainingLowerCase();
-                                lists.lists().stream().map(PlayerOutlineWhitelist.PlayerList::name)
-                                        .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).forEach(builder::suggest);
-                                return builder.buildFuture();
-                            })
+                    .then(listArgument(lists)
                             .executes(context -> {
-                                String name = StringArgumentType.getString(context, "list").strip();
-                                var destination = lists.lists().stream().filter(list -> list.name().equalsIgnoreCase(name)).findFirst();
-                                if (destination.isEmpty()) throw UNKNOWN_LIST.create(name);
-                                add.accept(StringArgumentType.getString(context, "username"), destination.get().id());
+                                var destination = namedList(lists, context);
+                                add.accept(StringArgumentType.getString(context, "username"), destination.id());
                                 return 1;
                             })));
         }
+
+        static LiteralArgumentBuilder<FabricClientCommandSource> list(PlayerOutlineWhitelist lists, Consumer<String> feedback) {
+            return literal("list").executes(context -> {
+                var all = lists.lists();
+                if (all.isEmpty()) feedback.accept("No player lists. Create one in Manage lists.");
+                else all.forEach(list -> feedback.accept(listSummary(list)));
+                return 1;
+            }).then(listArgument(lists).executes(context -> {
+                feedback.accept(listSummary(namedList(lists, context)));
+                return 1;
+            }));
+        }
+
+        private static RequiredArgumentBuilder<FabricClientCommandSource, String> listArgument(PlayerOutlineWhitelist lists) {
+            return argument("list", StringArgumentType.greedyString()).suggests((context, builder) -> {
+                String prefix = builder.getRemainingLowerCase();
+                lists.lists().stream().map(PlayerOutlineWhitelist.PlayerList::name)
+                        .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).forEach(builder::suggest);
+                return builder.buildFuture();
+            });
+        }
+
+        private static PlayerOutlineWhitelist.PlayerList namedList(PlayerOutlineWhitelist lists,
+                CommandContext<FabricClientCommandSource> context) throws CommandSyntaxException {
+            String name = StringArgumentType.getString(context, "list").strip();
+            return lists.lists().stream().filter(list -> list.name().equalsIgnoreCase(name)).findFirst()
+                    .orElseThrow(() -> UNKNOWN_LIST.create(name));
+        }
+
+        private static String listSummary(PlayerOutlineWhitelist.PlayerList list) {
+            String names = String.join(", ", list.players().stream().map(PlayerOutlineWhitelist.Entry::name).toList());
+            return list.name() + ": " + (names.isEmpty() ? "(empty)" : names);
+        }
     }
     public static void register() {
-        WHITELIST.load();
+        WHITELIST.load(config.color());
         PlayerOutlineRenderer.initialize();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(literal("playeroutline")
-                .executes(context -> { SylvyesPvPHud.message("Usage: /playeroutline add <username> [list name] | remove <username> | list"); return 1; })
-                .then(AddCommand.build(WHITELIST, PlayerOutlines::onlineNames,
+                .executes(context -> { SylvyesPvPHud.message("Usage: /playeroutline add <username> [list name] | remove <username> | list [list name]"); return 1; })
+                .then(ListCommands.add(WHITELIST, PlayerOutlines::onlineNames,
                         (username, list) -> add(username, list, SylvyesPvPHud::message)))
                 .then(literal("remove").then(argument("username", StringArgumentType.word())
                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(WHITELIST.entries().stream().map(PlayerOutlineWhitelist.Entry::name), builder))
                         .executes(context -> { remove(StringArgumentType.getString(context,"username"), SylvyesPvPHud::message); return 1; })))
-                .then(literal("list").executes(context -> {
-                    for (var list : WHITELIST.lists()) {
-                        String players = String.join(", ", list.players().stream().map(PlayerOutlineWhitelist.Entry::name).toList());
-                        SylvyesPvPHud.message(list.name() + ": " + (players.isEmpty() ? "(empty)" : players));
-                    }
-                    return 1;
-                }))));
+                .then(ListCommands.list(WHITELIST, SylvyesPvPHud::message))));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (++ticks % 100 != 0 || mc.getConnection() == null) return;
             for (var info : mc.getConnection().getOnlinePlayers()) {

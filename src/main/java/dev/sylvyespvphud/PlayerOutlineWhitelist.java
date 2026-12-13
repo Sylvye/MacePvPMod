@@ -9,7 +9,8 @@ import java.util.*;
 
 /** Client-thread edits to global player lists, persisted before publishing a render snapshot. */
 public final class PlayerOutlineWhitelist {
-    public static final UUID DEFAULT_LIST = new UUID(0, 0);
+    private static final UUID STARTER_LIST = new UUID(0, 0);
+    public static final int STARTER_COLOR = 0x55ff55;
     public static final int MAX_LIST_NAME = 32;
 
     public record Entry(UUID uuid, String name) {
@@ -20,14 +21,13 @@ public final class PlayerOutlineWhitelist {
         }
     }
     public record PlayerList(UUID id, String name, Integer color, List<Entry> players) {
-        public int displayColor(int defaultColor) { return color == null ? defaultColor : color; }
         private PlayerList withPlayers(List<Entry> entries) { return new PlayerList(id, name, color, List.copyOf(entries)); }
     }
     private record SavedLists(int version, List<PlayerList> lists) {}
     private record Snapshot(List<PlayerList> lists, List<Entry> entries, Map<UUID, PlayerList> membership) {}
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private final Path path;
-    private volatile Snapshot snapshot = snapshot(List.of(defaultList(List.of())));
+    private volatile Snapshot snapshot = snapshot(List.of(starterList(STARTER_COLOR, List.of())));
     private boolean writable = true;
     public PlayerOutlineWhitelist(Path path) { this.path = path; }
     public List<PlayerList> lists() { return snapshot.lists(); }
@@ -38,8 +38,8 @@ public final class PlayerOutlineWhitelist {
         return lists().stream().filter(list -> list.id().equals(id)).findFirst().orElse(null);
     }
 
-    private static PlayerList defaultList(List<Entry> players) {
-        return new PlayerList(DEFAULT_LIST, "Default", null, List.copyOf(players));
+    private static PlayerList starterList(int color, List<Entry> players) {
+        return new PlayerList(STARTER_LIST, "Default", color, List.copyOf(players));
     }
     private static Snapshot snapshot(List<PlayerList> lists) {
         var membership = new HashMap<UUID, PlayerList>();
@@ -53,31 +53,34 @@ public final class PlayerOutlineWhitelist {
         }
         return new Snapshot(List.copyOf(lists), List.copyOf(entries), Map.copyOf(membership));
     }
-    public void load() {
+    public void load() { load(STARTER_COLOR); }
+    public void load(int legacyColor) {
         if (!Files.exists(path)) return;
+        boolean migrate;
         try {
             var json = JsonParser.parseString(Files.readString(path));
             if (json.isJsonArray()) {
                 var entries = new LinkedHashMap<UUID, Entry>();
                 for (var entry : GSON.fromJson(json, Entry[].class)) entries.put(entry.validated().uuid(), entry);
-                snapshot = snapshot(List.of(defaultList(List.copyOf(entries.values()))));
+                snapshot = snapshot(List.of(starterList(legacyColor, List.copyOf(entries.values()))));
+                migrate = true;
             } else {
                 var saved = GSON.fromJson(json, SavedLists.class);
-                if (saved == null || saved.version() != 1) throw new IllegalArgumentException("Unknown player list version.");
+                if (saved == null || (saved.version() != 1 && saved.version() != 2))
+                    throw new IllegalArgumentException("Unknown player list version.");
+                migrate = saved.version() == 1;
                 var lists = new ArrayList<PlayerList>();
                 var ids = new HashSet<UUID>();
                 var names = new HashSet<String>();
                 for (var list : saved.lists()) {
                     if (list.id() == null || !ids.add(list.id())) throw new IllegalArgumentException("Invalid player list ID.");
-                    if (DEFAULT_LIST.equals(list.id())) continue;
                     String name = validateName(list.name());
-                    if (!names.add(name.toLowerCase(Locale.ROOT)) || list.color() == null || list.color() < 0 || list.color() > 0xffffff)
+                    Integer color = list.color();
+                    if (migrate && STARTER_LIST.equals(list.id()) && color == null) color = legacyColor;
+                    if (!names.add(name.toLowerCase(Locale.ROOT)) || color == null || color < 0 || color > 0xffffff)
                         throw new IllegalArgumentException("Invalid player list name or color.");
-                    lists.add(new PlayerList(list.id(), name, list.color(), List.copyOf(list.players())));
+                    lists.add(new PlayerList(list.id(), name, color, List.copyOf(list.players())));
                 }
-                var defaultPlayers = saved.lists().stream().filter(list -> DEFAULT_LIST.equals(list.id()))
-                        .findFirst().map(PlayerList::players).orElse(List.of());
-                lists.addFirst(defaultList(defaultPlayers));
                 snapshot = snapshot(lists);
             }
             writable = true;
@@ -87,13 +90,23 @@ public final class PlayerOutlineWhitelist {
                 Path backup = Files.createTempFile(path.toAbsolutePath().getParent(), "player-outlines-invalid-", ".json");
                 Files.copy(path, backup, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException backupError) { writable = false; }
+            return;
+        }
+        if (migrate) {
+            try { save(lists()); }
+            catch (IOException error) {
+                org.slf4j.LoggerFactory.getLogger("sylvyespvphud").warn("Could not persist migrated player lists", error);
+            }
         }
     }
     public boolean add(Entry entry) throws IOException {
-        entry.validated();
-        if (contains(entry.uuid())) return false;
-        assign(DEFAULT_LIST, entry);
-        return true;
+        return assign(soleList().id(), entry);
+    }
+    PlayerList soleList() {
+        var lists = lists();
+        if (lists.isEmpty()) throw new IllegalArgumentException("Create a player list in Manage lists first.");
+        if (lists.size() > 1) throw new IllegalArgumentException("Specify a list name. Use /playeroutline list to see your lists.");
+        return lists.getFirst();
     }
     public boolean assign(UUID id, Entry entry) throws IOException {
         entry.validated();
@@ -117,19 +130,16 @@ public final class PlayerOutlineWhitelist {
         return list;
     }
     public void rename(UUID id, String name) throws IOException {
-        var list = customList(id);
+        var list = requireList(id);
         update(list, new PlayerList(id, uniqueName(name, id), list.color(), list.players()));
     }
     public void recolor(UUID id, int color) throws IOException {
-        var list = customList(id);
+        var list = requireList(id);
         update(list, new PlayerList(id, list.name(), color & 0xffffff, list.players()));
     }
     public void delete(UUID id) throws IOException {
-        var list = customList(id);
+        var list = requireList(id);
         var next = new ArrayList<>(lists());
-        var players = new ArrayList<>(next.getFirst().players());
-        players.addAll(list.players());
-        next.set(0, defaultList(players));
         next.remove(list);
         save(next);
     }
@@ -155,15 +165,10 @@ public final class PlayerOutlineWhitelist {
         if (list == null) throw new IllegalArgumentException("This player list no longer exists.");
         return list;
     }
-    private PlayerList customList(UUID id) {
-        if (DEFAULT_LIST.equals(id)) throw new IllegalArgumentException("The Default list uses the profile color and name.");
-        return requireList(id);
-    }
     private static String validateName(String name) {
         String trimmed = name == null ? "" : name.strip();
         if (trimmed.isEmpty() || trimmed.length() > MAX_LIST_NAME || trimmed.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Enter a list name with 1–32 characters.");
-        if (trimmed.equalsIgnoreCase("Default")) throw new IllegalArgumentException("Default is a built-in list.");
         return trimmed;
     }
     private String uniqueName(String name, UUID id) {
@@ -187,7 +192,7 @@ public final class PlayerOutlineWhitelist {
         Path parent = path.toAbsolutePath().getParent(); Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, "player-outlines-", ".tmp");
         try {
-            Files.writeString(temporary, GSON.toJson(new SavedLists(1, verified.lists())) + "\n");
+            Files.writeString(temporary, GSON.toJson(new SavedLists(2, verified.lists())) + "\n");
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             snapshot = verified;
         } finally { Files.deleteIfExists(temporary); }
