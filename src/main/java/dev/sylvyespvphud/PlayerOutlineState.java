@@ -6,4 +6,6 @@ public interface PlayerOutlineState {
     void sylvyespvphud$outline(int color);
     int sylvyespvphud$tint();
     void sylvyespvphud$tint(int color);
+    int sylvyespvphud$glow();
+    void sylvyespvphud$glow(int value);
 }

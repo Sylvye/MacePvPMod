@@ -18,6 +18,7 @@
     "PlayerOutlineCaptureMixin",
     "PlayerOutlineSubmitMixin",
     "PlayerOutlineLevelMixin",
+    "PlayerOutlinePreviewMixin",
     "PlayerOutlineReloadMixin",
     "PlayerOutlinePipelinesAccessor"
   ],

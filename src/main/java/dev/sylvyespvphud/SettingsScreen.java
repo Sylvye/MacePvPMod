@@ -15,6 +15,7 @@ public final class SettingsScreen extends Screen {
     private static final String[] HUD={"Pitch bar","Fall distance","Hit damage","Retotem","Healing","Attribute swap","Velocity","Damage total","Repot warning","Shield total"};
     private final Screen parent;private SettingsSession draft;private final boolean[] expanded=new boolean[28];private int page,tab,hudElement,sidebar,contentX,contentW;private String error="";private Button apply;
     private String itemQuery=""; private double itemScroll; private ItemHighlightList itemList;
+    private java.util.UUID previewList=PlayerOutlineWhitelist.DEFAULT_LIST;
     public SettingsScreen(Screen parent){this(parent,0);}
     SettingsScreen(Screen parent,int page){super(Component.translatable("sylvyespvphud.settings.title"));this.parent=parent;this.page=page;draft=new SettingsSession();}
 
@@ -89,14 +90,24 @@ public final class SettingsScreen extends Screen {
 
     private void playerOutlines(LinearLayout r){
         var c=draft.playerOutlines;
-        title(r,"Player Outlines","Highlight teammates without changing combat behavior.");
-        toggle(r,"Enabled","Highlight players in the global whitelist.",c.enabled(),v->draft.playerOutlines("enabled",v),true);
-        choice(r,"Mode",c.mode().label(),()->draft.playerOutlines("mode",c.mode().next()),c.enabled());
-        color(r,"Highlight color",c.color(),v->draft.playerOutlines("color",v),c.enabled());
-        slider(r,"Intensity","Shader tint strength.",c.intensity()*100,0,100,1,v->draft.playerOutlines("intensity",v/100),c.enabled()&&c.mode()==PlayerOutlineConfig.Mode.SHADER);
-        note(r,"Outline respects walls. Actual glowing effects keep their normal behavior. Shader tints visible skin and armor.");
-        action(r,"Manage whitelist",()->minecraft.gui.setScreen(new PlayerOutlineWhitelistScreen(this)));
-        note(r,"Whitelist changes save immediately, apply to every profile, and are kept when resetting settings.");
+        title(r,"Player Outlines","Highlight players in your lists.");
+        toggle(r,"Enabled",null,c.enabled(),v->draft.playerOutlines("enabled",v),true);
+        color(r,"Default list color",c.color(),v->draft.playerOutlines("color",v),c.enabled());
+        toggle(r,"Outline",null,c.outlineEnabled(),v->draft.playerOutlines("outlineEnabled",v),c.enabled());
+        slider(r,"Outline weight (%)","Scales with the player's size on screen.",c.outlineThickness(),1,PlayerOutlineConfig.MAX_THICKNESS,1,v->draft.playerOutlines("outlineThickness",(int)v),c.enabled()&&c.outlineEnabled());
+        toggle(r,"Shader",null,c.shaderEnabled(),v->draft.playerOutlines("shaderEnabled",v),c.enabled());
+        slider(r,"Glow intensity (%)","Brighten visible skin and armor.",c.glowIntensity(),0,100,1,v->draft.playerOutlines("glowIntensity",(int)v),c.enabled()&&c.shaderEnabled());
+        slider(r,"Color intensity (%)","Apply the player's list color.",c.colorIntensity(),0,100,1,v->draft.playerOutlines("colorIntensity",(int)v),c.enabled()&&c.shaderEnabled());
+        var preview=r.addChild(new PlayerOutlinePreview(contentW,draft,previewList));
+        var lists=PlayerOutlines.WHITELIST.lists();
+        var selected=PlayerOutlines.WHITELIST.list(previewList);
+        if(lists.size()>1) r.addChild(button("Preview list: "+(selected==null?"Default":selected.name()),Math.min(190,contentW),b->{
+            int index=lists.indexOf(PlayerOutlines.WHITELIST.list(previewList));
+            var next=lists.get((index+1)%lists.size());
+            previewList=next.id();preview.previewList(previewList);
+            b.setMessage(Component.literal("Preview list: "+next.name()));
+        }));
+        action(r,"Manage lists",()->minecraft.gui.setScreen(new PlayerOutlineListsScreen(this,()->draft.playerOutlines.color())));
         reset(r);
     }
 

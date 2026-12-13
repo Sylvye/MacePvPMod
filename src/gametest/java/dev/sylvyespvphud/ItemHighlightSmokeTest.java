@@ -121,12 +121,19 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
                 context.runOnClient(mc -> click(mc, "Inventory")); context.waitTick(); context.takeScreenshot("item-highlight-inventory-scale-" + scale);
             }
             // Exercise actual held-button movement through Minecraft's mouse handler.
+            context.runOnClient(mc -> { mc.options.guiScale().set(1); mc.resizeGui(); });
             context.setScreen(() -> new ColorPickerScreen(null, 0xff0000, List.of(0xffaa00, 0xaa00aa, 0x5555ff, 0x55ff55), c -> {}));
             double[] bounds = context.computeOnClient(mc -> {
                 var plane = descendants(mc.gui.screen()).filter(w -> w instanceof AbstractWidget a && a.getMessage().getString().equals("Saturation and brightness"))
                         .map(AbstractWidget.class::cast).findFirst().orElseThrow();
-                return new double[]{plane.getX(), plane.getY(), plane.getWidth(), plane.getHeight()};
+                return new double[]{plane.getX(), plane.getY(), plane.getWidth(), plane.getHeight(), mc.gui.screen().width, mc.gui.screen().height};
             });
+            context.waitTick();
+            var planeImage = screenshot(context, "item-highlight-color-picker-gradient");
+            int pale = planeSample(planeImage,bounds,.08,.06), saturated = planeSample(planeImage,bounds,.92,.06);
+            int dark = planeSample(planeImage,bounds,.5,.92);
+            check((pale >> 8 & 255) > 200 && (saturated >> 16) > 220 && (saturated >> 8 & 255) < 40 && (dark >> 16) < 40,
+                    "Picker gradients differ from their HSV coordinates: " + List.of(pale,saturated,dark));
             cursor(context, bounds[0] + 4, bounds[1] + 4); context.getInput().holdMouse(0);
             String initial = context.computeOnClient(mc -> search(mc).getValue());
             cursor(context, bounds[0] + bounds[2] * .8, bounds[1] + bounds[3] * .6);
@@ -175,7 +182,7 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
                     catch(java.io.IOException e){throw new RuntimeException(e);}
                     var teammate = new net.minecraft.client.player.RemotePlayer(mc.level,new com.mojang.authlib.GameProfile(teammateId,teammateName));
                     teammate.setId(2000222);teammate.setPos(mc.player.position().add(-1,0,4));teammate.setNoGravity(true);mc.level.addEntity(teammate);
-                    PlayerOutlines.activate(new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.VANILLA_GLOW,0xffaa00,.5));
+                    PlayerOutlines.activate(new PlayerOutlineConfig(true,true,false,0xffaa00,4,0,100));
                 });
                 context.waitTicks(3);check(outlinePixels(context,"item-highlight-with-player-outlines")>0,"Enabling player outlines lost item outline");
                 context.runOnClient(mc -> PlayerOutlines.activate(PlayerOutlineConfig.defaults().withEnabled(false)));
@@ -217,5 +224,8 @@ public final class ItemHighlightSmokeTest implements FabricClientGameTest {
                 try { PlayerOutlines.WHITELIST.remove(teammateName); SylvyesPvPHud.PROFILES.updateActive(original.get()); } catch (java.io.IOException e) { throw new RuntimeException(e); }
             });
         }
+    }
+    private static int planeSample(BufferedImage image, double[] bounds, double x, double y) {
+        return sample(image,new int[]{(int)(bounds[0]+x*bounds[2]),(int)(bounds[1]+y*bounds[3]),(int)bounds[4],(int)bounds[5]});
     }
 }

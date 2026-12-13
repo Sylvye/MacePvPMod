@@ -48,7 +48,7 @@ final class SettingsSession {
 
     String validation() {
         try {
-            itemHighlight.validated(); playerOutlines.validated(); pitch.validated(); damage.validated(); swap.validated(); survival.validated(); hud.validated(); reach.validated(); vectors.validated(); tracker.validated();
+            itemHighlight.validated(); pitch.validated(); damage.validated(); swap.validated(); survival.validated(); hud.validated(); reach.validated(); vectors.validated(); tracker.validated();
             String fall = DamageText.error(damage.fallTemplate(), false);
             if (!fall.isEmpty()) return "Damage Counter: " + fall;
             String hit = DamageText.error(damage.hitTemplate(), true);

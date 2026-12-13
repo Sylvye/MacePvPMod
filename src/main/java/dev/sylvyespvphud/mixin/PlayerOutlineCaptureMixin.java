@@ -15,7 +15,7 @@ public abstract class PlayerOutlineCaptureMixin {
     @WrapOperation(method="submit",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/entity/EntityRenderer;submit(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V"))
     private void sylvyespvphud$capture(EntityRenderer<?, ?> renderer, EntityRenderState state, PoseStack pose,
             SubmitNodeCollector collector, CameraRenderState camera, Operation<Void> original) {
-        int previous = PlayerOutlineRenderer.push(state);
+        int previous = PlayerOutlineRenderer.push(state, camera);
         try { original.call(renderer, state, pose, collector, camera); }
         finally { PlayerOutlineRenderer.pop(previous); }
     }

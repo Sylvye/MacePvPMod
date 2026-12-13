@@ -87,9 +87,13 @@ final class ColorPickerScreen extends Screen {
         @Override protected void onDrag(MouseButtonEvent event, double dx, double dy) { pick(event.x(), event.y()); }
         @Override protected void updateWidgetNarration(NarrationElementOutput output) { defaultButtonNarrationText(output); }
         @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float dt) {
-            for (int x = 0; x < side; x += 2) for (int y = 0; y < side; y += 2)
-                g.fill(left + x, top + y, left + Math.min(side, x + 2), top + Math.min(side, y + 2),
-                        Color.HSBtoRGB(hue, x / (float)(side - 1), 1 - y / (float)(side - 1)));
+            // Render the saturation gradient horizontally, then darken it from top to bottom.
+            var pose = g.pose();
+            pose.pushMatrix();
+            pose.translate(left, top + side).rotate((float)(-Math.PI / 2));
+            g.fillGradient(0, 0, side, side, 0xffffffff, Color.HSBtoRGB(hue, 1, 1));
+            pose.popMatrix();
+            g.fillGradient(left, top, left + side, top + side, 0x00000000, 0xff000000);
             int x = left + Math.round(saturation * (side - 1)), y = top + Math.round((1 - brightness) * (side - 1));
             g.fill(x - 2, y - 2, x + 3, y + 3, 0xff000000); g.fill(x - 1, y - 1, x + 2, y + 2, 0xffffffff);
         }

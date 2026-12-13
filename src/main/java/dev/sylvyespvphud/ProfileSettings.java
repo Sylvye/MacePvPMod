@@ -42,7 +42,7 @@ public record ProfileSettings(PitchConfig pitch, DamageConfig damage, AttributeS
             throw new IllegalArgumentException("A profile is missing settings.");
         return new ProfileSettings(pitch.validated(), damage.validated(), attributeSwaps.validated(),
                 survival.validated(), hud.validated(), reachOutlines.validated(), vectors.validated(),
-                playerTracker.validated(), (playerOutlines == null ? PlayerOutlineConfig.defaults() : playerOutlines).validated(),
+                playerTracker.validated(), playerOutlines == null ? PlayerOutlineConfig.defaults() : playerOutlines,
                 (itemHighlight == null ? ItemHighlightConfig.defaults() : itemHighlight).validated());
     }
 

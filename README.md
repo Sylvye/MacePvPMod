@@ -34,11 +34,15 @@ Profiles may own exact multiplayer server addresses. Hostnames are case-insensit
 
 ### Player Outlines
 
-Highlight selected teammates using **Outline** or **Shader**. Outline uses the selected color around visible player surfaces and equipment; walls hide covered portions. Actual Minecraft glowing effects retain their color, priority, and normal through-wall visibility. Shader tints visible player skin and worn armor, with intensity from 0–100%; held items retain their colors. Defaults are enabled, green (`#55FF55`), Outline, and 50% Shader intensity. This is visual assistance and does not block attacks.
+Turn on **Outline**, **Shader**, or both to highlight players. Outline draws the player's list color around visible surfaces and equipment. **Outline weight** scales the border with the player's size on screen, so it grows on nearby players and stays visible at range. Minecraft's glowing effect keeps its normal color, priority, and through-wall visibility. Shader has independent **Glow intensity** and **Color intensity** sliders. Glow brightens visible skin and armor even with fullbright enabled. Color blends from the original colors to full multiplication by the list color. Held items keep their usual color and lighting. Outline starts on and Shader starts off. When you turn on Shader, its default intensities are Glow 0% and Color 100%.
 
-Use `/playeroutline add <username>`, `/playeroutline remove <username>`, or `/playeroutline list`, or open **Player Outlines → Manage whitelist** in settings. Lookup works from the main menu and in singleplayer as well as multiplayer: the client asynchronously verifies the Java username with Mojang and saves its UUID. Unknown accounts and failed lookups are not added. Internet access is required for additions. Matching uses official account UUIDs; servers substituting UUIDs are not matched by name.
+Compare the original and highlighted player models in the settings preview. The preview updates as you change the settings, and you can cycle through your list colors before applying.
 
-The whitelist saves immediately to `config/sylvyespvphud-player-outlines-whitelist.json` and is shared by all profiles. Switching, resetting, importing, and sharing profiles preserves it. Appearance changes follow the normal settings Apply/Cancel workflow and can be toggled using `/hudprofile player-outlines on|off`. Stored names refresh when a whitelisted UUID appears in the player list.
+Open **Player Outlines → Manage lists** to create a named list, choose its color, and add players by Java username. Adding a player to a different list moves them there. Deleting a custom list moves its players to **Default**, whose color comes from your profile (green `#55FF55` by default). Existing whitelist entries appear in Default.
+
+`/playeroutline add <username>` adds new players to Default and keeps existing assignments. To add or move someone to a specific list, add the list name after their username, as in `/playeroutline add Alex Arena Rivals`. Tab completion suggests list names. `/playeroutline remove <username>` removes someone from their list, and `/playeroutline list` shows all lists. The client verifies Java usernames with Mojang and saves their account UUIDs. Lookup works from the main menu, singleplayer, and multiplayer with internet access. Stored names refresh when a listed UUID appears in the player list.
+
+Lists save immediately to `config/sylvyespvphud-player-outlines-whitelist.json` and apply to all profiles. Apply or cancel appearance changes through the settings screen. Toggle the module with `/hudprofile player-outlines on|off`.
 
 ### Item Highlight
 

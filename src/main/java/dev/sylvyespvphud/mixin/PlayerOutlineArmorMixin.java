@@ -18,7 +18,10 @@ public abstract class PlayerOutlineArmorMixin {
     private <S> void sylvyespvphud$armor(OrderedSubmitNodeCollector collector, Model<? super S> model, S state,
             PoseStack pose, RenderType type, int light, int overlay, int color, TextureAtlasSprite sprite,
             int outline, ModelFeatureRenderer.CrumblingOverlay crumbling) {
-        int tint = state instanceof PlayerOutlineState highlight ? highlight.sylvyespvphud$tint() : -1;
-        collector.submitModel(model, state, pose, type, light, overlay, PlayerOutlineConfig.multiply(color, tint), sprite, outline, crumbling);
+        if (state instanceof PlayerOutlineState highlight) {
+            color = PlayerOutlineConfig.multiply(color, highlight.sylvyespvphud$tint());
+        }
+        PlayerOutlineRenderer.glowModel(model, state, pose, type, sprite);
+        collector.submitModel(model, state, pose, type, light, overlay, color, sprite, outline, crumbling);
     }
 }

@@ -22,9 +22,67 @@ class PlayerOutlinesTest {
     }
     @Test void failedSaveDoesNotChangeRuntimeMembership() throws Exception {
         Path path=directory.resolve("list.json");var list=new PlayerOutlineWhitelist(path);UUID id=UUID.randomUUID();
-        list.add(new PlayerOutlineWhitelist.Entry(id,"Teammate"));Files.delete(path);Files.createDirectory(path);
+        var player=new PlayerOutlineWhitelist.Entry(id,"Teammate");list.add(player);
+        var destination=list.create("Destination",0xff5555);Files.delete(path);Files.createDirectory(path);
         assertThrows(java.io.IOException.class,()->list.remove("Teammate"));assertTrue(list.contains(id));
         UUID other=UUID.randomUUID();assertThrows(java.io.IOException.class,()->list.add(new PlayerOutlineWhitelist.Entry(other,"Other")));assertFalse(list.contains(other));
+        assertThrows(java.io.IOException.class,()->list.assign(destination.id(),player));
+        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,list.listFor(id).id());
+        assertThrows(java.io.IOException.class,()->list.create("Enemies",0xff5555));
+        assertEquals(2,list.lists().size());
+    }
+    @Test void oldWhitelistMigratesAndPlayersMoveBetweenPersistedLists() throws Exception {
+        Path path=directory.resolve("whitelist.json");
+        var player=new PlayerOutlineWhitelist.Entry(UUID.randomUUID(),"Opponent");
+        Files.writeString(path,new Gson().toJson(List.of(player)));
+        var lists=new PlayerOutlineWhitelist(path);lists.load();
+        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,lists.listFor(player.uuid()).id());
+        assertEquals(0x123456,lists.listFor(player.uuid()).displayColor(0x123456));
+        var enemies=lists.create("Enemies",0xff5555);
+        assertThrows(IllegalArgumentException.class,()->lists.create(" enemies ",0xff0000));
+        assertTrue(lists.assign(enemies.id(),player));
+        assertFalse(lists.assign(enemies.id(),player));
+        assertFalse(lists.add(player));
+        assertTrue(lists.lists().getFirst().players().isEmpty());
+        lists.rename(enemies.id(),"Rivals");lists.recolor(enemies.id(),0xff55ff);lists.observe(player.uuid(),"NewName");
+        var reload=new PlayerOutlineWhitelist(path);reload.load();
+        assertEquals(lists.lists(),reload.lists());
+        assertEquals("Rivals",reload.listFor(player.uuid()).name());
+        assertEquals(0xff55ff,reload.listFor(player.uuid()).displayColor(0x123456));
+        assertEquals("NewName",reload.entries().getFirst().name());
+        reload.delete(enemies.id());
+        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST,reload.listFor(player.uuid()).id());
+        assertTrue(reload.remove("newname"));
+    }
+
+    @Test void addCommandSupportsNamedDestinationsAndCompletion() throws Exception {
+        var lists = new PlayerOutlineWhitelist(directory.resolve("command-lists.json"));
+        var arena = lists.create("Arena Rivals", 0xff5555);
+        var player = new PlayerOutlineWhitelist.Entry(UUID.randomUUID(), "Opponent");
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var dispatcher = new com.mojang.brigadier.CommandDispatcher<net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource>();
+        dispatcher.register(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("playeroutline")
+                .then(PlayerOutlines.AddCommand.build(lists, java.util.stream.Stream::empty, (name, list) -> {
+                    assertEquals(player.name(), name);
+                    calls.incrementAndGet();
+                    assertDoesNotThrow(() -> {
+                        if (list == null) lists.add(player);
+                        else lists.assign(list, player);
+                    });
+                })));
+        String add = "playeroutline add Opponent";
+        dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
+        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST, lists.listFor(player.uuid()).id());
+        var completion = dispatcher.getCompletionSuggestions(dispatcher.parse(add + " arEna r", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null)).get();
+        assertEquals(List.of("Arena Rivals"), completion.getList().stream().map(suggestion -> suggestion.getText()).toList());
+        dispatcher.execute(add + " arena rivals", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
+        dispatcher.execute(add, (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
+        assertEquals(arena.id(), lists.listFor(player.uuid()).id());
+        assertThrows(com.mojang.brigadier.exceptions.CommandSyntaxException.class,
+                () -> dispatcher.execute(add + " unknown", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null));
+        assertEquals(3, calls.get());
+        dispatcher.execute(add + " Default", (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource)null);
+        assertEquals(PlayerOutlineWhitelist.DEFAULT_LIST, lists.listFor(player.uuid()).id());
     }
     @Test void corruptWhitelistIsBackedUpAndInvalidIdentitiesRejected() throws Exception {
         Path path=directory.resolve("list.json");Files.writeString(path,"broken");var list=new PlayerOutlineWhitelist(path);list.load();
@@ -34,24 +92,39 @@ class PlayerOutlinesTest {
     }
     @Test void savedVanillaGlowModeMigratesToDepthTestedOutlineWithoutChangingAppearance() {
         var gson=new Gson();
-        var settings=gson.fromJson("{\"enabled\":true,\"mode\":\"VANILLA_GLOW\",\"color\":1193046,\"intensity\":0.75}",PlayerOutlineConfig.class).validated();
-        assertEquals("Outline",settings.mode().label());assertEquals(0x123456,settings.color());assertEquals(.75,settings.intensity());
-        assertEquals(PlayerOutlineConfig.Mode.SHADER,settings.mode().next());
-        assertEquals(settings,gson.fromJson(gson.toJson(settings),PlayerOutlineConfig.class).validated());
+        var settings=gson.fromJson("{\"enabled\":true,\"mode\":\"VANILLA_GLOW\",\"color\":1193046,\"intensity\":0.75}",PlayerOutlineConfig.class);
+        assertTrue(settings.outlineEnabled());assertFalse(settings.shaderEnabled());assertEquals(0x123456,settings.color());assertEquals(2,settings.outlineThickness());
+        assertEquals(0,settings.glowIntensity());assertEquals(100,settings.colorIntensity());
+        var shader=gson.fromJson("{\"mode\":\"SHADER\",\"outlineEnabled\":true,\"shaderEnabled\":false}",PlayerOutlineConfig.class);
+        assertFalse(shader.outlineEnabled());assertTrue(shader.shaderEnabled());
+        assertFalse(gson.toJson(shader).contains("\"mode\""));
+        assertEquals(settings,gson.fromJson(gson.toJson(settings),PlayerOutlineConfig.class));
     }
     @Test void tintEndpointsPreserveAlphaAndOriginalEquipmentColor() {
-        var neutral=new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.SHADER,0x55ff55,0);
-        var full=new PlayerOutlineConfig(true,PlayerOutlineConfig.Mode.SHADER,0x55ff55,1);
-        assertEquals(-1,neutral.tint());assertEquals(0xff55ff55,full.tint());
-        assertEquals(0x80123456,PlayerOutlineConfig.multiply(0x80123456,neutral.tint()));
-        assertEquals(0x8055ff55,PlayerOutlineConfig.multiply(0x80ffffff,full.tint()));
-        assertEquals(.5,new PlayerOutlineConfig(true,null,-1,Double.NaN).validated().intensity());
+        assertEquals(0x80123456,PlayerOutlineConfig.multiply(0x80123456,-1));
+        assertEquals(0x8055ff55,PlayerOutlineConfig.multiply(0x80ffffff,0xff55ff55));
+        assertEquals(0x80208020,PlayerOutlineConfig.multiply(0x80608060,0xff55ff55));
+        assertEquals(1,new PlayerOutlineConfig(true,true,false,-1,-1,0,100).outlineThickness());
+        assertEquals(4,new PlayerOutlineConfig(true,true,false,-1,9,0,100).outlineThickness());
+    }
+    @Test void shaderSwitchesMigrateAndIntensityScalesMultiplication() {
+        var gson=new Gson();
+        var old=gson.fromJson("{\"shaderGlow\":true,\"shaderColor\":false,\"glowIntensity\":0,\"colorIntensity\":100}",PlayerOutlineConfig.class);
+        assertEquals(100,old.glowIntensity());assertEquals(0,old.colorIntensity());
+        assertFalse(gson.toJson(old).contains("shaderGlow"));assertFalse(gson.toJson(old).contains("shaderColor"));
+        assertEquals(0xffaaffaa,new PlayerOutlineConfig(true,false,true,0,2,50,50).tint(0x55ff55));
+    }
+    @Test void outlineWeightScalesWithProjectedHeightAndKeepsAVisibleMinimum() {
+        var config=PlayerOutlineConfig.defaults();
+        assertEquals(2,config.outlineRadius(12));
+        assertEquals(5,config.outlineRadius(250));
+        assertEquals(16,config.outlineRadius(2000));
     }
     @Test void profilesMigrateShareAndToggleWithoutTouchingGlobalWhitelist() throws Exception {
         var list=new PlayerOutlineWhitelist(directory.resolve("list.json"));var entry=new PlayerOutlineWhitelist.Entry(UUID.randomUUID(),"Teammate");list.add(entry);
         var gson=new Gson();var json=gson.toJsonTree(ProfileSettings.defaults()).getAsJsonObject();json.remove("playerOutlines");
         var old=gson.fromJson(json,ProfileSettings.class).validated();assertEquals(PlayerOutlineConfig.defaults(),old.playerOutlines());
-        var custom=new PlayerOutlineConfig(false,PlayerOutlineConfig.Mode.SHADER,0xabcdef,.75);
+        var custom=new PlayerOutlineConfig(false,true,true,0xabcdef,4,60,35);
         var manager=new ProfileManager(directory.resolve("profiles.json"),ignored->{});manager.load(old.withPlayerOutlines(custom));
         manager.setModuleEnabled(ProfileManager.Module.DAMAGE,false);assertEquals(custom,manager.active().settings().playerOutlines());
         manager.setModuleEnabled(ProfileManager.Module.PLAYER_OUTLINES,true);assertEquals(custom.withEnabled(true),manager.active().settings().playerOutlines());

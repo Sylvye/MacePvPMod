@@ -83,7 +83,7 @@ class ItemHighlightConfigTest {
     @Test void everyModuleTogglePreservesOtherModulesAndLootChoices() throws Exception {
         var active = new AtomicReference<ProfileSettings>();
         var custom = ItemHighlightConfig.defaults().withEntries(List.of(entry("mace").withColor(0x123456).withInventory(false)));
-        var outlines = new PlayerOutlineConfig(false, PlayerOutlineConfig.Mode.SHADER, 0xabcdef, .7);
+        var outlines = new PlayerOutlineConfig(false, true, true, 0xabcdef, 3, 65, 80);
         var initial = ProfileSettings.defaults().withItemHighlight(custom).withPlayerOutlines(outlines);
         var path = directory.resolve("profiles.json"); var manager = new ProfileManager(path, active::set); manager.load(initial);
         for (var module : ProfileManager.Module.values()) {
