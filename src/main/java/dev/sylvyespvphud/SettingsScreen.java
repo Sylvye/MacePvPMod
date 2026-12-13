@@ -5,6 +5,7 @@ import java.util.function.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -18,6 +19,7 @@ public final class SettingsScreen extends Screen {
     private final Screen parent;private SettingsSession draft;private final boolean[] expanded=new boolean[28];private int page,tab,hudElement,sidebar,contentX,contentW;private String error="";private Button apply;
     private String itemQuery=""; private double itemScroll; private ItemHighlightList itemList;
     private java.util.UUID previewList;
+    private UpdateChecker.Update overviewUpdate;
     public SettingsScreen(Screen parent){this(parent,0);}
     SettingsScreen(Screen parent,int page){super(Component.translatable("sylvyespvphud.settings.title"));this.parent=parent;this.page=page;draft=new SettingsSession();}
 
@@ -48,6 +50,12 @@ public final class SettingsScreen extends Screen {
     }
     private void overview(LinearLayout r){
         title(r,"Settings overview","Choose a module on the left. Every edit remains a draft until Apply.");
+        overviewUpdate = UpdateChecker.available();
+        if (overviewUpdate != null) {
+            r.addChild(Button.builder(Component.translatable("sylvyespvphud.settings.update_available", overviewUpdate.version()),
+                    ConfirmLinkScreen.confirmLink(this, overviewUpdate.url(), false))
+                    .width(Math.min(190, contentW)).build());
+        }
         card(r,"ACTIVE PROFILE");
         row(r,SylvyesPvPHud.PROFILES.active().name(),draft.dirty()?"Apply or discard changes before managing profiles.":SylvyesPvPHud.PROFILES.selectionDescription(),button("Manage",68,b->minecraft.gui.setScreen(new ProfileScreen(this))),!draft.dirty());
         card(r,"MODULE STATUS");
@@ -65,6 +73,11 @@ public final class SettingsScreen extends Screen {
         card(r,"WORKSPACE");
         note(r,"Complex color, sound, playlist, and item editors return their result to this same draft.");
         action(r,"Reset everything",()->confirm("Reset all settings?",()->{draft.resetAll();rebuildWidgets();}));
+    }
+
+    @Override public void tick() {
+        super.tick();
+        if (page == 0 && overviewUpdate != UpdateChecker.available()) rebuildWidgets();
     }
 
     private void itemHighlight(LinearLayout r) {

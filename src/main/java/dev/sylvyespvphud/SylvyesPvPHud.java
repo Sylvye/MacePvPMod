@@ -37,6 +37,7 @@ public final class SylvyesPvPHud implements ClientModInitializer {
     public static final ProfileManager PROFILES = new ProfileManager(FabricLoader.getInstance().getConfigDir().resolve("sylvyespvphud-profiles.json"));
     private static void shieldMessage(String message){var player=Minecraft.getInstance().player;if(player!=null)player.sendSystemMessage(net.minecraft.network.chat.Component.literal(message));}
     @Override public void onInitializeClient() {
+        UpdateChecker.start();
         migrateLegacyConfigs();
         CONFIG.load();
         SURVIVAL_CONFIG.load();

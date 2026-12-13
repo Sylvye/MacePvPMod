@@ -1,6 +1,6 @@
 # SylvyesPvPHud
 
-SylvyesPvPHud is a client-only Fabric HUD and quality-of-life mod for Minecraft **26.2**, designed for modern PvP (mace, spear, cart, etc.) and survival awareness. It provides configurable visual and audio feedback without touching gameplay mechanics or any network packets.
+SylvyesPvPHud is a client-only Fabric HUD and quality-of-life mod for Minecraft **26.2**, designed for modern PvP (mace, spear, cart, etc.) and survival awareness. It provides configurable visual and audio feedback without changing gameplay mechanics or Minecraft server traffic.
 
 The mod includes six modules plus the shared HUD Studio workspace:
 
@@ -18,6 +18,8 @@ Created by **Sylvye**. Source code: [github.com/Sylvye/SylvyesPvPHud](https://gi
 ## Settings
 
 Open **Mods → SylvyesPvPHud → Configure**, or assign **Open SylvyesPvPHud settings** under **Options → Controls → Key Binds → SylvyesPvPHud**. The shortcut starts unbound.
+
+The mod checks GitHub Releases once per launch. If a newer stable version is available, **Settings → Overview** links to its release page.
 Compatibility with **ModMenu** is also present.
 
 Select a module from the directory. Each module has its own settings page and configuration file; HUD Studio edits the shared overlay styles.
